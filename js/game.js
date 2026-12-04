@@ -50,6 +50,7 @@
   const elMuteIcon = document.getElementById('mute-icon');
   const btnPause = document.getElementById('btn-pause');
   const elPauseIcon = document.getElementById('pause-icon');
+  const elPauseLabel = document.getElementById('pause-label');
 
   const overlayGameOver = document.getElementById('gameover-overlay');
   const elGoKicker = document.getElementById('go-kicker');
@@ -207,6 +208,7 @@
     overlayPause.classList.add('hidden');
 
     loadLevel(0);
+    updatePauseButtonUi();
     updateHud();
     renderLeaderboard();
   }
@@ -1497,24 +1499,31 @@
   const ICON_PAUSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>';
   const ICON_PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
+  function updatePauseButtonUi() {
+    const paused = state.mode === 'paused';
+    elPauseIcon.innerHTML = paused ? ICON_PLAY : ICON_PAUSE;
+    if (elPauseLabel) elPauseLabel.textContent = paused ? 'RESUME' : 'PAUSE';
+    btnPause.title = paused ? 'Resume (P / Esc)' : 'Pause (P / Esc)';
+  }
+
   function togglePause(forcePause) {
     if (state.mode === 'playing' || state.mode === 'ready') {
       state.pausedFromMode = state.mode;
       state.mode = 'paused';
       overlayPause.classList.remove('hidden');
-      elPauseIcon.innerHTML = ICON_PLAY;
+      updatePauseButtonUi();
       updateStatusPill();
     } else if (state.mode === 'paused' && !forcePause) {
       state.mode = state.pausedFromMode || 'playing';
       overlayPause.classList.add('hidden');
-      elPauseIcon.innerHTML = ICON_PAUSE;
+      updatePauseButtonUi();
       updateStatusPill();
     }
   }
 
   function updateMuteUi() {
     elMuteIcon.innerHTML = Sound.muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
-    elPauseIcon.innerHTML = state.mode === 'paused' ? ICON_PLAY : ICON_PAUSE;
+    updatePauseButtonUi();
   }
 
   function clientXToPlayfieldX(clientX) {
