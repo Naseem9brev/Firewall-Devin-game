@@ -219,7 +219,7 @@
       }
     }
 
-    draw(ctx, cx, paddleTopY, milestoneFontPx) {
+    draw(ctx, cx, paddleTopY, milestoneFontPx, milestoneMinY) {
       ctx.save();
       const baseY = paddleTopY + 6;
       const isHandsUp = this.state === 'handsUp';
@@ -290,8 +290,46 @@
         ctx.stroke();
       }
 
-      this._drawOverlayEffects(ctx, cx, baseY, milestoneFontPx);
+      this._drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY);
       ctx.restore();
+    }
+
+    getMilestoneRect(cx, paddleTopY, milestoneFontPx, milestoneMinY) {
+      if (this.state !== 'handsUp') return null;
+      const baseY = paddleTopY + 6;
+      const cheerDur =
+        this.atlas && this.atlas.animations && this.atlas.animations.Celebrate
+          ? this.atlas.animations.Celebrate.duration
+          : 1.75;
+      const progress = Math.min(1, this.clipElapsed / cheerDur);
+      const fontPx = milestoneFontPx || 18;
+      const sprite = this._getMilestoneSprite(this.handsUpLabel, fontPx);
+      let floatY = baseY - (fontPx > 18 ? 112 + Math.round((fontPx - 18) * 0.35) : 108) - progress * 22;
+      let drawX = cx;
+      const minCenterY = (typeof milestoneMinY === 'number' ? milestoneMinY : 16) + sprite.h / 2;
+      if (floatY < minCenterY) {
+        const otterHeadY = baseY - 100;
+        if (minCenterY + sprite.h / 2 <= otterHeadY) {
+          floatY = minCenterY;
+        } else {
+          // Lowest bricks are right above the otter (e.g., Level 3): place beside the otter, clear of both bricks and otter
+          floatY = Math.max(minCenterY, baseY - 62);
+          const sideOffset = 88 + sprite.w / 2;
+          drawX = cx >= 600 ? cx - sideOffset : cx + sideOffset;
+        }
+      }
+      const clampedX = Math.max(sprite.w / 2 + 10, Math.min(1200 - sprite.w / 2 - 10, drawX));
+      return {
+        x: clampedX,
+        y: floatY,
+        w: sprite.w,
+        h: sprite.h,
+        x1: clampedX - sprite.w / 2 - 6,
+        y1: floatY - sprite.h / 2 - 6,
+        x2: clampedX + sprite.w / 2 + 6,
+        y2: floatY + sprite.h / 2 + 6,
+        sprite
+      };
     }
 
     _getMilestoneSprite(label, fontPx) {
@@ -329,7 +367,7 @@
       return entry;
     }
 
-    _drawOverlayEffects(ctx, cx, baseY, milestoneFontPx) {
+    _drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY) {
       for (let i = 0; i < this.keySparks.length; i++) {
         const p = this.keySparks[i];
         const a = Math.max(0, p.life / p.maxLife);
@@ -357,12 +395,11 @@
             : 1.75;
         const progress = Math.min(1, this.clipElapsed / cheerDur);
         const alpha = progress < 0.12 ? progress / 0.12 : progress > 0.82 ? (1 - progress) / 0.18 : 1;
-        const fontPx = milestoneFontPx || 18;
-        const sprite = this._getMilestoneSprite(this.handsUpLabel, fontPx);
-        const floatY = baseY - (fontPx > 18 ? 112 + Math.round((fontPx - 18) * 0.35) : 108) - progress * 22;
-        const clampedX = Math.max(sprite.w / 2 + 10, Math.min(1200 - sprite.w / 2 - 10, cx));
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.drawImage(sprite.canvas, clampedX - sprite.w / 2, floatY - sprite.h / 2, sprite.w, sprite.h);
+        const rect = this.getMilestoneRect(cx, baseY - 6, milestoneFontPx, milestoneMinY);
+        if (rect) {
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(rect.sprite.canvas, rect.x - rect.w / 2, rect.y - rect.h / 2, rect.w, rect.h);
+        }
       }
 
       ctx.globalAlpha = 1;

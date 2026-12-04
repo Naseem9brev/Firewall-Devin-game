@@ -994,6 +994,7 @@
     state.mode = 'level_clear';
     state.levelClearTimer = 2.0;
     state.drops.length = 0;
+    state.popups.length = 0;
 
     const lvlBonus = 1000 * state.displayLevelNum + 500 * state.lives;
     const noMissBonus = state.levelLostLife ? 0 : 2000;
@@ -1085,7 +1086,7 @@
     if (fits(baseX, baseY)) return { x: baseX, y: baseY };
 
     const stepY = Math.max(18, Math.round(h * 0.4));
-    const dxCandidates = [0, -140, 140, -280, 280, -420, 420, -560, 560];
+    const dxCandidates = [0, -90, 90, -180, 180, -270, 270, -360, 360, -450, 450, -540, 540];
     let best = null;
     let bestDist = Infinity;
     for (let dyStep = 0; dyStep <= 14; dyStep++) {
@@ -1152,27 +1153,64 @@
       openMinY = Math.min(PLAYFIELD_H - 120, openMinY);
     }
 
-    // Compute active banner/prompt rects up front so chips & popups stay clear of them
+    // Compute active otter, milestone, banner, safety-net, and prompt rects up front so nothing overlaps
     const otterTopY = state.paddle.y - (otter.state === 'handsUp' ? 148 : 112);
+    const otterRect = {
+      x1: state.paddle.x - 86,
+      y1: state.paddle.y - 108,
+      x2: state.paddle.x + 86,
+      y2: state.paddle.y + 24
+    };
+    const netMaxY = state.codeReviewNet
+      ? PLAYFIELD_H - (mobileLayout ? Math.max(46, Math.ceil(canvasFontPx(10, 9) * 1.55 + 22)) : 38)
+      : PLAYFIELD_H - 18;
+    const milestonePx = mobileLayout ? canvasFontPx(18, 9.5) : 18;
+    let milestoneMinY = state.bricks.length > 0 ? brickFloorY + 12 : (mobileLayout ? openMinY : 58);
+    if (state.mode === 'level_clear') {
+      milestoneMinY = Math.max(milestoneMinY, 348);
+    }
+    const milestoneRect = otter.getMilestoneRect(
+      state.paddle.x,
+      state.paddle.y - state.paddle.height / 2,
+      milestonePx,
+      milestoneMinY
+    );
+
     let pbBannerRect = null;
-    if (state.bannerTimer > 0 && state.bannerText) {
+    if (state.bannerTimer > 0 && state.bannerText && state.mode !== 'level_clear') {
       const banPx = canvasFontPx(15, 10);
       const pillH = mobileLayout ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
+      ctx.save();
+      ctx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const pillW = mobileLayout
-        ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(state.bannerText.length * banPx * 0.68 + banPx * 2.2)))
+        ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(ctx.measureText(state.bannerText).width + banPx * 1.15)))
         : 300;
+      ctx.restore();
       const minBanY = state.bricks.length > 0 ? brickFloorY + 14 : (mobileLayout ? openMinY : 58);
-      const maxBanY = Math.max(minBanY, otterTopY - pillH - 10);
-      const pillY = Math.min(minBanY, maxBanY);
-      pbBannerRect = {
-        x1: PLAYFIELD_W / 2 - pillW / 2 - 8,
-        y1: pillY - 6,
-        x2: PLAYFIELD_W / 2 + pillW / 2 + 8,
-        y2: pillY + pillH + 6,
-        y: pillY,
-        w: pillW,
-        h: pillH
-      };
+      const banObstacles = [otterRect];
+      if (milestoneRect) banObstacles.push(milestoneRect);
+      const banPos = resolveRect(
+        PLAYFIELD_W / 2,
+        minBanY + pillH / 2,
+        pillW,
+        pillH,
+        banObstacles,
+        minBanY,
+        netMaxY,
+        false
+      );
+      if (banPos) {
+        pbBannerRect = {
+          x1: banPos.x - pillW / 2 - 8,
+          y1: banPos.y - pillH / 2 - 6,
+          x2: banPos.x + pillW / 2 + 8,
+          y2: banPos.y + pillH / 2 + 6,
+          x: banPos.x,
+          y: banPos.y - pillH / 2,
+          w: pillW,
+          h: pillH
+        };
+      }
     }
 
     let launchPromptRect = null;
@@ -1190,11 +1228,27 @@
       };
     }
 
+    const chipObstacles = mobileLayout ? [otterRect] : null;
+    if (chipObstacles) {
+      if (milestoneRect) chipObstacles.push(milestoneRect);
+      if (pbBannerRect) chipObstacles.push(pbBannerRect);
+      if (launchPromptRect) chipObstacles.push(launchPromptRect);
+    }
     const placedChips = mobileLayout ? [] : null;
     if (state.mode !== 'level_clear') {
       const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
       for (let i = 0; i < state.drops.length; i++) {
-        drawDropChip(state.drops[i], placedChips, openMinY, chipAlpha, launchPromptRect);
+        const chipRect = drawDropChip(
+          state.drops[i],
+          chipObstacles,
+          openMinY,
+          netMaxY,
+          chipAlpha,
+          launchPromptRect
+        );
+        if (chipRect && placedChips) {
+          placedChips.push(chipRect);
+        }
       }
     }
 
@@ -1242,8 +1296,7 @@
 
     // 6. Paddle + Devin Otter riding on top
     drawPaddle();
-    const milestonePx = mobileLayout ? canvasFontPx(18, 9.5) : 18;
-    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx);
+    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx, milestoneMinY);
 
     // 7. Sparks + trails
     for (let i = 0; i < state.sparks.length; i++) {
@@ -1262,49 +1315,49 @@
     }
     ctx.globalAlpha = 1;
 
-    // 9. Power-up labels (stacked above the otter) + Chain & score popups
-    const popupObstacles = [];
-    if (mobileLayout && placedChips) {
-      for (let i = 0; i < placedChips.length; i++) popupObstacles.push(placedChips[i]);
-      for (let i = 0; i < state.sparks.length; i++) {
-        const s = state.sparks[i];
-        popupObstacles.push({ x1: s.x - 28, y1: s.y - 28, x2: s.x + 28, y2: s.y + 28 });
+    // 9. Power-up labels (stacked above the otter) + Chain & score popups (hidden during LEVEL CLEARED)
+    if (state.mode !== 'level_clear') {
+      const popupObstacles = [];
+      if (mobileLayout && placedChips) {
+        for (let i = 0; i < placedChips.length; i++) popupObstacles.push(placedChips[i]);
+        for (let i = 0; i < state.sparks.length; i++) {
+          const s = state.sparks[i];
+          popupObstacles.push({ x1: s.x - 28, y1: s.y - 28, x2: s.x + 28, y2: s.y + 28 });
+        }
+        popupObstacles.push(otterRect);
       }
-      popupObstacles.push({
-        x1: state.paddle.x - 95,
-        y1: otterTopY,
-        x2: state.paddle.x + 95,
-        y2: state.paddle.y + 24
-      });
-    }
-    if (pbBannerRect) {
-      popupObstacles.push(pbBannerRect);
-    }
+      if (milestoneRect) {
+        popupObstacles.push(milestoneRect);
+      }
+      if (pbBannerRect) {
+        popupObstacles.push(pbBannerRect);
+      }
 
-    // First pass: power-up labels always drawn above the otter and stacked cleanly so they never cover each other
-    const powerupPopups = [];
-    const otherPopups = [];
-    for (let i = 0; i < state.popups.length; i++) {
-      if (state.popups[i].isPowerup) powerupPopups.push(state.popups[i]);
-      else otherPopups.push(state.popups[i]);
-    }
-    if (powerupPopups.length > 0) {
-      const powerupObstacles = popupObstacles.slice();
-      const stackMinY = mobileLayout ? openMinY : (state.bricks.length > 0 ? Math.min(otterTopY - 80, brickFloorY + 10) : 58);
-      const stackMaxY = otterTopY - 4;
-      // Place newest power-up closest above the otter, older ones stacked above it
-      for (let i = powerupPopups.length - 1; i >= 0; i--) {
-        const placedRect = drawPopup(powerupPopups[i], powerupObstacles, stackMinY, stackMaxY, true);
-        if (placedRect) {
-          powerupObstacles.push(placedRect);
-          popupObstacles.push(placedRect);
+      // First pass: power-up labels always drawn above the otter and stacked cleanly so they never cover each other
+      const powerupPopups = [];
+      const otherPopups = [];
+      for (let i = 0; i < state.popups.length; i++) {
+        if (state.popups[i].isPowerup) powerupPopups.push(state.popups[i]);
+        else otherPopups.push(state.popups[i]);
+      }
+      if (powerupPopups.length > 0) {
+        const powerupObstacles = popupObstacles.slice();
+        const stackMinY = mobileLayout ? openMinY : (state.bricks.length > 0 ? Math.min(otterTopY - 80, brickFloorY + 10) : 58);
+        const stackMaxY = otterTopY - 4;
+        // Place newest power-up closest above the otter, older ones stacked above it
+        for (let i = powerupPopups.length - 1; i >= 0; i--) {
+          const placedRect = drawPopup(powerupPopups[i], powerupObstacles, stackMinY, stackMaxY, true);
+          if (placedRect) {
+            powerupObstacles.push(placedRect);
+            popupObstacles.push(placedRect);
+          }
         }
       }
-    }
-    for (let i = 0; i < otherPopups.length; i++) {
-      const placedRect = drawPopup(otherPopups[i], mobileLayout ? popupObstacles : null, openMinY, PLAYFIELD_H - 18, false);
-      if (placedRect && mobileLayout) {
-        popupObstacles.push(placedRect);
+      for (let i = 0; i < otherPopups.length; i++) {
+        const placedRect = drawPopup(otherPopups[i], mobileLayout ? popupObstacles : null, openMinY, netMaxY, false);
+        if (placedRect && mobileLayout) {
+          popupObstacles.push(placedRect);
+        }
       }
     }
 
@@ -1520,7 +1573,7 @@
     return entry;
   }
 
-  function drawDropChip(d, placedChips, openMinY, alpha, hideBehindRect) {
+  function drawDropChip(d, chipObstacles, openMinY, maxChipY, alpha, hideBehindRect) {
     const isMobile = canvasScale < 0.65;
     const chipPx = canvasFontPx(10, 9);
     const sprite = getDropChipSprite(d, chipPx, isMobile);
@@ -1529,9 +1582,13 @@
 
     let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
     let drawY = d.y;
-    if (placedChips) {
+    if (chipObstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
-      const pos = resolveRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, placedChips, minY, PLAYFIELD_H - 18, true);
+      const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
+      const pos = resolveRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, chipObstacles, minY, maxY, false);
+      if (!pos) {
+        return null;
+      }
       drawX = pos.x;
       drawY = pos.y;
     }
@@ -1543,10 +1600,10 @@
       y2: drawY + pillH / 2 + 6
     };
     if (hideBehindRect && rectsOverlap(chipRect, hideBehindRect)) {
-      return;
+      return null;
     }
-    if (placedChips) {
-      placedChips.push(chipRect);
+    if (chipObstacles) {
+      chipObstacles.push(chipRect);
     }
 
     ctx.save();
@@ -1555,6 +1612,7 @@
     }
     ctx.drawImage(sprite.canvas, drawX - sprite.w / 2, drawY - sprite.h / 2, sprite.w, sprite.h);
     ctx.restore();
+    return chipRect;
   }
 
   function drawPaddle() {
@@ -1828,16 +1886,14 @@
       ctx.drawImage(clrSprite.canvas, PLAYFIELD_W / 2 - clrSprite.w / 2, boxY - 4, clrSprite.w, clrSprite.h);
     }
 
-    if (state.bannerTimer > 0 && state.bannerText) {
+    if (pbBannerRect && state.bannerTimer > 0 && state.bannerText) {
       const a = Math.min(1, state.bannerTimer * 1.4);
       ctx.globalAlpha = a;
       const banPx = canvasFontPx(15, 10);
-      ctx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      const pillW = isMobile
-        ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(ctx.measureText(state.bannerText).width + banPx * 2.2)))
-        : 300;
-      const pillH = isMobile ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
-      const pillY = pbBannerRect ? pbBannerRect.y : (isMobile ? 58 : 52);
+      const pillW = pbBannerRect.w;
+      const pillH = pbBannerRect.h;
+      const pillX = pbBannerRect.x;
+      const pillY = pbBannerRect.y;
 
       const banSprite = getCachedSprite(`ban|${state.bannerText}|${banPx}|${pillW}x${pillH}`, pillW + 8, pillH + 8, (octx, w, h) => {
         octx.fillStyle = 'rgba(20, 14, 28, 0.88)';
@@ -1854,7 +1910,7 @@
         octx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         octx.fillText(state.bannerText, w / 2, h / 2);
       });
-      ctx.drawImage(banSprite.canvas, PLAYFIELD_W / 2 - banSprite.w / 2, pillY - 4, banSprite.w, banSprite.h);
+      ctx.drawImage(banSprite.canvas, pillX - banSprite.w / 2, pillY - 4, banSprite.w, banSprite.h);
     }
 
     ctx.restore();
