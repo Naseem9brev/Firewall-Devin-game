@@ -433,6 +433,7 @@ html, body {
 
 #initials-input {
   flex: 1;
+  min-width: 0;
   background: #140f1d;
   border: 1px solid var(--border-hi);
   border-radius: 8px;
@@ -885,6 +886,11 @@ kbd {
   .mobile-only {
     display: inline-flex;
   }
+
+  .topbar,
+  .hud-bar {
+    touch-action: none;
+  }
 }
 
 /* Unclipped modal overlays on mobile and short viewports */
@@ -998,5 +1004,72 @@ kbd {
 
   .touch-hint-bar {
     display: none;
+  }
+
+  .overlay {
+    padding: 6px;
+  }
+
+  .overlay-card {
+    padding: 10px 14px;
+    max-width: 340px;
+  }
+
+  .overlay-kicker {
+    font-size: 9px;
+    margin-bottom: 2px;
+  }
+
+  .overlay-title {
+    font-size: 18px;
+    margin-bottom: 6px;
+  }
+
+  .go-stats {
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .go-stat {
+    padding: 6px 8px;
+  }
+
+  .go-stat-label {
+    font-size: 9px;
+  }
+
+  .go-stat-val {
+    font-size: 18px;
+  }
+
+  .go-pb-badge {
+    padding: 3px 10px;
+    font-size: 10px;
+    margin-bottom: 6px;
+  }
+
+  .initials-form {
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+
+  .initials-label {
+    font-size: 9px;
+    margin-bottom: 5px;
+  }
+
+  #initials-input {
+    font-size: 15px;
+    padding: 6px 8px;
+  }
+
+  .btn-secondary {
+    padding: 6px 12px;
+    font-size: 11px;
+  }
+
+  .btn-primary {
+    padding: 9px 14px;
+    font-size: 12px;
   }
 }

@@ -420,8 +420,8 @@
 
   function applyDrop(drop) {
     Sound.playPowerup(drop.id);
-    // Keep power-up popups clear above the ~60px otter sprite and its +10K! celebration text
-    const popupY = otter.state === 'handsUp' ? state.paddle.y - 116 : state.paddle.y - 88;
+    // Keep power-up popups clear above the otter sprite and its +10K! celebration text
+    const popupY = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
 
     if (drop.id === 'parallel_agents') {
       const existing = state.sparks.slice();
@@ -1609,16 +1609,12 @@
     }
   });
 
-  // Mobile touch: drag anywhere on playfield or lower half steers without scrolling the page; tap launches
+  // Mobile touch: drag anywhere outside buttons/inputs/overlays (including header/HUD) steers without scrolling; tap launches
   window.addEventListener('touchstart', (e) => {
     if (!e.touches.length) return;
     if (state.mode !== 'playing' && state.mode !== 'ready') return;
     const t = e.touches[0];
     if (e.target && e.target.closest && e.target.closest('button, input, a, .overlay')) return;
-
-    const inCanvas = e.target === canvas || stageWrap.contains(e.target) || (e.target && e.target.id === 'touch-hint-bar');
-    const inLowerHalf = t.clientY >= window.innerHeight * 0.45;
-    if (!inCanvas && !inLowerHalf) return;
 
     Sound.unlock();
     touchDragging = true;
