@@ -1000,6 +1000,51 @@
   }
 
   // ---- Rendering ----
+  function rectsOverlap(a, b) {
+    return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+  }
+
+  function resolveRect(cx, cy, w, h, obstacles, minY, maxY) {
+    const padX = 16;
+    const minX = w / 2 + padX;
+    const maxX = PLAYFIELD_W - w / 2 - padX;
+    const loY = minY + h / 2;
+    const hiY = Math.max(loY, maxY - h / 2);
+    const baseX = clamp(cx, minX, maxX);
+    const baseY = clamp(cy, loY, hiY);
+    const fits = (x, y) => {
+      const r = { x1: x - w / 2 - 4, y1: y - h / 2 - 4, x2: x + w / 2 + 4, y2: y + h / 2 + 4 };
+      for (let i = 0; i < obstacles.length; i++) {
+        if (rectsOverlap(r, obstacles[i])) return false;
+      }
+      return true;
+    };
+    if (fits(baseX, baseY)) return { x: baseX, y: baseY };
+
+    const stepY = Math.max(24, Math.round(h * 0.55));
+    const dxCandidates = [0, -180, 180, -340, 340, -520, 520];
+    let best = null;
+    let bestDist = Infinity;
+    for (let dyStep = 0; dyStep <= 10; dyStep++) {
+      const dyList = dyStep === 0 ? [0] : [-dyStep * stepY, dyStep * stepY];
+      for (let d = 0; d < dyList.length; d++) {
+        const ty = clamp(baseY + dyList[d], loY, hiY);
+        for (let k = 0; k < dxCandidates.length; k++) {
+          const tx = clamp(baseX + dxCandidates[k], minX, maxX);
+          if (fits(tx, ty)) {
+            const dist = Math.hypot(tx - baseX, (ty - baseY) * 1.15);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = { x: tx, y: ty };
+            }
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return { x: baseX, y: baseY };
+  }
+
   function render() {
     ctx.save();
 
@@ -1030,8 +1075,10 @@
     }
 
     // 5. Falling power-up / hazard chips
+    const mobileLayout = canvasScale < 0.65;
+    const placedChips = mobileLayout ? [] : null;
     for (let i = 0; i < state.drops.length; i++) {
-      drawDropChip(state.drops[i]);
+      drawDropChip(state.drops[i], placedChips);
     }
 
     // 5b. Refactor sweep beam + Code Review safety net
@@ -1093,8 +1140,25 @@
     ctx.globalAlpha = 1;
 
     // 9. Chain & score popups
+    let popupObstacles = null;
+    if (mobileLayout) {
+      popupObstacles = placedChips.slice();
+      for (let i = 0; i < state.sparks.length; i++) {
+        const s = state.sparks[i];
+        popupObstacles.push({ x1: s.x - 30, y1: s.y - 30, x2: s.x + 30, y2: s.y + 30 });
+      }
+      popupObstacles.push({
+        x1: state.paddle.x - 95,
+        y1: state.paddle.y - 118,
+        x2: state.paddle.x + 95,
+        y2: state.paddle.y + 24
+      });
+      if (state.bannerTimer > 0 && state.bannerText) {
+        popupObstacles.push({ x1: PLAYFIELD_W / 2 - 260, y1: 54, x2: PLAYFIELD_W / 2 + 260, y2: 128 });
+      }
+    }
     for (let i = 0; i < state.popups.length; i++) {
-      drawPopup(state.popups[i]);
+      drawPopup(state.popups[i], popupObstacles);
     }
 
     // 10. In-canvas banners (Ready prompt, NEW BEST!, Level Clear)
@@ -1264,7 +1328,7 @@
     ctx.restore();
   }
 
-  function drawDropChip(d) {
+  function drawDropChip(d, placedChips) {
     ctx.save();
     const chipPx = canvasFontPx(10, 9);
     ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -1275,9 +1339,23 @@
       pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 1.1)));
       pillH = Math.max(d.h, Math.ceil(chipPx * 1.6));
     }
-    const drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
+    let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
+    let drawY = d.y;
+    if (placedChips) {
+      const legendPx = canvasFontPx(11, 9);
+      const minY = Math.max(56, Math.round(legendPx * 1.45 + 12));
+      const pos = resolveRect(drawX, drawY, pillW, pillH, placedChips, minY, PLAYFIELD_H - 18);
+      drawX = pos.x;
+      drawY = pos.y;
+      placedChips.push({
+        x1: drawX - pillW / 2 - 6,
+        y1: drawY - pillH / 2 - 6,
+        x2: drawX + pillW / 2 + 6,
+        y2: drawY + pillH / 2 + 6
+      });
+    }
     const x = drawX - pillW / 2;
-    const y = d.y - pillH / 2;
+    const y = drawY - pillH / 2;
 
     ctx.fillStyle = 'rgba(24, 17, 36, 0.94)';
     ctx.strokeStyle = d.color;
@@ -1293,7 +1371,7 @@
     ctx.fillStyle = d.color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(d.label, drawX, d.y + 0.5);
+    ctx.fillText(d.label, drawX, drawY + 0.5);
     ctx.restore();
   }
 
@@ -1386,7 +1464,7 @@
     ctx.restore();
   }
 
-  function drawPopup(pop) {
+  function drawPopup(pop, obstacles) {
     ctx.save();
     const a = clamp(pop.life / pop.maxLife, 0, 1);
     ctx.globalAlpha = a;
@@ -1409,27 +1487,46 @@
       ctx.font = subFont;
       maxW = Math.max(maxW, ctx.measureText(pop.pointsText).width);
     }
-    const drawX = clamp(pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
+    const yOff = pop.title && pop.pointsText
+      ? (canvasScale < 0.65 ? Math.round(titlePx * 0.68 + subPx * 0.58) : 20)
+      : 0;
+    const totalH = (pop.title && pop.pointsText)
+      ? Math.round(titlePx * 0.55 + yOff + subPx * 0.55)
+      : Math.round((pop.title ? titlePx : subPx) * 1.15);
+
+    let drawX = clamp(pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
+    let drawY = pop.y;
+    if (obstacles) {
+      const legendPx = canvasFontPx(11, 9);
+      const minY = Math.max(58, Math.round(legendPx * 1.5 + 14));
+      const centerOffsetY = (pop.title && pop.pointsText) ? yOff / 2 : 0;
+      const pos = resolveRect(drawX, drawY + centerOffsetY, maxW + 14, totalH + 8, obstacles, minY, PLAYFIELD_H - 22);
+      drawX = pos.x;
+      drawY = pos.y - centerOffsetY;
+      obstacles.push({
+        x1: pos.x - maxW / 2 - 10,
+        y1: pos.y - totalH / 2 - 8,
+        x2: pos.x + maxW / 2 + 10,
+        y2: pos.y + totalH / 2 + 8
+      });
+    }
 
     if (pop.title) {
       ctx.font = titleFont;
       ctx.lineWidth = canvasScale < 0.65 ? Math.max(4, Math.round(titlePx * 0.16)) : 4;
       ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
-      ctx.strokeText(pop.title, drawX, pop.y);
+      ctx.strokeText(pop.title, drawX, drawY);
       ctx.fillStyle = pop.color || '#FFD166';
-      ctx.fillText(pop.title, drawX, pop.y);
+      ctx.fillText(pop.title, drawX, drawY);
     }
 
     if (pop.pointsText) {
-      const yOff = pop.title
-        ? (canvasScale < 0.65 ? Math.round(titlePx * 0.68 + subPx * 0.58) : 20)
-        : 0;
       ctx.font = subFont;
       ctx.lineWidth = canvasScale < 0.65 ? Math.max(3, Math.round(subPx * 0.16)) : 3;
       ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
-      ctx.strokeText(pop.pointsText, drawX, pop.y + yOff);
+      ctx.strokeText(pop.pointsText, drawX, drawY + yOff);
       ctx.fillStyle = '#F6EFE4';
-      ctx.fillText(pop.pointsText, drawX, pop.y + yOff);
+      ctx.fillText(pop.pointsText, drawX, drawY + yOff);
     }
 
     ctx.restore();
