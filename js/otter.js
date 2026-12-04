@@ -185,10 +185,10 @@
         if (this._sparkSpawn >= interval) {
           this._sparkSpawn = 0;
           this.keySparks.push({
-            x: 12 + (Math.random() - 0.5) * 16,
-            y: -28,
-            vx: (Math.random() - 0.5) * 16,
-            vy: -24 - Math.random() * 18,
+            x: 8 + (Math.random() - 0.5) * 10,
+            y: -18,
+            vx: (Math.random() - 0.5) * 12,
+            vy: -18 - Math.random() * 14,
             life: 0.55,
             maxLife: 0.55,
             color: Math.random() > 0.5 ? '#8EF4FF' : '#5DE2B8'
@@ -229,12 +229,12 @@
 
       // Soft cyan laptop glow behind otter
       const glowPulse = 0.26 + 0.1 * Math.sin(this.time * 16);
-      const screenGlow = ctx.createRadialGradient(cx + 12 + flinchX, baseY - 34, 4, cx + 12 + flinchX, baseY - 34, 42);
+      const screenGlow = ctx.createRadialGradient(cx + 8 + flinchX, baseY - 22, 3, cx + 8 + flinchX, baseY - 22, 26);
       screenGlow.addColorStop(0, `rgba(142, 244, 255, ${isHandsUp ? 0.42 : glowPulse})`);
       screenGlow.addColorStop(1, 'rgba(142, 244, 255, 0)');
       ctx.fillStyle = screenGlow;
       ctx.beginPath();
-      ctx.arc(cx + 12 + flinchX, baseY - 34, 42, 0, Math.PI * 2);
+      ctx.arc(cx + 8 + flinchX, baseY - 22, 26, 0, Math.PI * 2);
       ctx.fill();
 
       if (this.atlasReady && this.atlas && this.atlas.animations) {
@@ -248,10 +248,10 @@
             ? rawIdx % clip.frames.length
             : Math.min(rawIdx, clip.frames.length - 1);
           const f = clip.frames[idx];
-          // Dooku README: art occupies ~85% of tile height; 118px tile gives ~100px otter seated cleanly on paddle
-          const tileSize = 118;
+          // Art occupies ~85% of tile height; 70px tile gives ~60px otter seated cleanly on paddle
+          const tileSize = 70;
           const drawX = cx + flinchX - tileSize / 2;
-          const drawY = baseY - tileSize + 10;
+          const drawY = baseY - tileSize + 6;
 
           ctx.save();
           if (isFlinch) {
@@ -264,28 +264,28 @@
         }
       } else if (this.refLoaded) {
         // Fallback while atlas loads
-        const drawH = 80;
+        const drawH = 58;
         const drawW = (this.refImage.naturalWidth / this.refImage.naturalHeight) * drawH;
         ctx.drawImage(this.refImage, cx + flinchX - drawW / 2, baseY - drawH, drawW, drawH);
       }
 
       // Worried sweat drop when spark threatens bottom
       if (this.worried && !isHandsUp && !isFlinch) {
-        const dropY = baseY - 76 + ((this.time * 18) % 8);
+        const dropY = baseY - 48 + ((this.time * 18) % 6);
         ctx.fillStyle = '#8EF4FF';
         ctx.beginPath();
-        ctx.moveTo(cx - 32, dropY - 5);
-        ctx.quadraticCurveTo(cx - 27, dropY + 2, cx - 32, dropY + 4);
-        ctx.quadraticCurveTo(cx - 37, dropY + 2, cx - 32, dropY - 5);
+        ctx.moveTo(cx - 20, dropY - 4);
+        ctx.quadraticCurveTo(cx - 16, dropY + 1, cx - 20, dropY + 3);
+        ctx.quadraticCurveTo(cx - 24, dropY + 1, cx - 20, dropY - 4);
         ctx.fill();
       }
 
       // Flinch pink ring
       if (isFlinch) {
         ctx.strokeStyle = 'rgba(255, 122, 147, 0.85)';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(cx + flinchX, baseY - 46, 44, 0, Math.PI * 2);
+        ctx.arc(cx + flinchX, baseY - 28, 28, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -321,7 +321,7 @@
             : 1.75;
         const progress = Math.min(1, this.clipElapsed / cheerDur);
         const alpha = progress < 0.12 ? progress / 0.12 : progress > 0.82 ? (1 - progress) / 0.18 : 1;
-        const floatY = baseY - 108 - progress * 22;
+        const floatY = baseY - 68 - progress * 18;
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
         ctx.font = '900 italic 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.textAlign = 'center';

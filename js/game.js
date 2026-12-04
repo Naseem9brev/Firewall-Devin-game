@@ -420,8 +420,8 @@
 
   function applyDrop(drop) {
     Sound.playPowerup(drop.id);
-    // Keep power-up popups clear above the otter sprite and its +10K! celebration text
-    const popupY = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
+    // Keep power-up popups clear above the ~60px otter sprite and its +10K! celebration text
+    const popupY = otter.state === 'handsUp' ? state.paddle.y - 116 : state.paddle.y - 88;
 
     if (drop.id === 'parallel_agents') {
       const existing = state.sparks.slice();
