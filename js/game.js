@@ -1147,8 +1147,8 @@
     let openMinY = 58;
     if (mobileLayout) {
       openMinY = Math.max(58, Math.round(canvasFontPx(11, 9) * 1.5 + 14));
-      if (state.bricks.length > 0 && brickFloorY + 12 > openMinY) {
-        openMinY = brickFloorY + 12;
+      if (state.bricks.length > 0 && brickFloorY + 14 > openMinY) {
+        openMinY = brickFloorY + 14;
       }
       openMinY = Math.min(PLAYFIELD_H - 120, openMinY);
     }
@@ -1536,27 +1536,43 @@
     c.restore();
   }
 
-  function getDropChipSprite(d, chipPx, isMobile) {
-    const key = `chip|${d.id}|${d.label}|${d.color}|${chipPx}|${isMobile ? 1 : 0}`;
+  const DROP_SHORT_TAGS = {
+    autopilot: 'AP',
+    code_review: 'CR',
+    refactor: 'RF',
+    cache_hit: 'CH',
+    hotfix: 'HF',
+    parallel_agents: 'PA',
+    gpu_mode: 'GPU',
+    memory_leak: 'ML'
+  };
+
+  function getDropChipSprite(d, chipPx, isMobile, compact) {
+    const label = compact ? (DROP_SHORT_TAGS[d.id] || d.label.slice(0, 3).toUpperCase()) : d.label;
+    const key = `chip|${d.id}|${label}|${d.color}|${chipPx}|${isMobile ? 1 : 0}|${compact ? 1 : 0}`;
     const cached = textSpriteCache.get(key);
     if (cached) return cached;
     ctx.save();
     ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     let pillW = d.w;
     let pillH = d.h;
-    if (isMobile) {
-      const textW = ctx.measureText(d.label).width;
+    if (compact) {
+      const textW = ctx.measureText(label).width;
+      pillW = Math.max(Math.ceil(textW + chipPx * 0.7), Math.ceil(chipPx * 1.9));
+      pillH = Math.max(24, Math.ceil(chipPx * 1.24));
+    } else if (isMobile) {
+      const textW = ctx.measureText(label).width;
       pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
       pillH = Math.max(d.h, Math.ceil(chipPx * 1.34));
     }
     ctx.restore();
-    const pad = 14;
+    const pad = compact ? 8 : 10;
     const entry = getCachedSprite(key, pillW + pad * 2, pillH + pad * 2, (octx, w, h) => {
       octx.fillStyle = 'rgba(24, 17, 36, 0.94)';
       octx.strokeStyle = d.color;
       octx.lineWidth = isMobile ? 2.4 : 1.8;
       octx.shadowColor = d.color;
-      octx.shadowBlur = 10;
+      octx.shadowBlur = compact ? 6 : 8;
       octx.beginPath();
       octx.roundRect(pad, pad, pillW, pillH, 10);
       octx.fill();
@@ -1567,7 +1583,7 @@
       octx.fillStyle = d.color;
       octx.textAlign = 'center';
       octx.textBaseline = 'middle';
-      octx.fillText(d.label, w / 2, h / 2 + 0.5);
+      octx.fillText(label, w / 2, h / 2 + 0.5);
     });
     entry.pillW = pillW;
     entry.pillH = pillH;
@@ -1575,15 +1591,17 @@
     return entry;
   }
 
-  function resolveDropChipRect(cx, cy, w, h, obstacles, minY, maxY) {
+  function resolveDropChipRect(cx, cy, w, h, obstacles, minY, maxY, maxLift, maxSideways) {
     const padX = 12;
     const minX = w / 2 + padX;
     const maxX = PLAYFIELD_W - w / 2 - padX;
     const loY = minY + h / 2;
     const hiY = maxY - h / 2;
+    if (loY > hiY) return null;
+    const effectiveLoY = Math.max(loY, cy - (typeof maxLift === 'number' ? maxLift : 150));
+    if (effectiveLoY > hiY) return null;
     const anchorX = clamp(cx, minX, maxX);
-    if (loY > hiY) return { x: anchorX, y: loY, crowded: true };
-    const baseY = clamp(cy, loY, hiY);
+    const baseY = clamp(cy, effectiveLoY, hiY);
 
     const fits = (x, y) => {
       const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
@@ -1593,58 +1611,65 @@
       return true;
     };
 
-    if (fits(anchorX, baseY)) return { x: anchorX, y: baseY, crowded: false };
+    if (fits(anchorX, baseY)) return { x: anchorX, y: baseY };
 
-    // Keep each label tethered to its chip (never more than 1 chip width sideways); stack upward first
+    // Keep each label strictly inside [effectiveLoY, hiY] (<= 150u above chip, never over bricks) and <= 1 chip width sideways
     const stepY = Math.max(8, Math.round(h * 0.2));
+    const sideSpan = typeof maxSideways === 'number' ? maxSideways : w;
     const dxFracs = [0, -0.35, 0.35, -0.68, 0.68, -0.98, 0.98];
-    const maxUpSteps = Math.ceil((baseY - loY) / stepY) + 1;
+    const maxUpSteps = Math.ceil((baseY - effectiveLoY) / stepY) + 1;
     const maxDownSteps = Math.ceil((hiY - baseY) / stepY) + 1;
 
     for (let k = 0; k < dxFracs.length; k++) {
-      const tx = clamp(anchorX + Math.round(dxFracs[k] * w), minX, maxX);
-      // 1) Stack upward directly above the chip first
+      const tx = clamp(anchorX + Math.round(dxFracs[k] * sideSpan), minX, maxX);
       for (let u = 0; u <= maxUpSteps; u++) {
-        const ty = Math.max(loY, baseY - u * stepY);
-        if (fits(tx, ty)) return { x: tx, y: ty, crowded: false };
-        if (ty <= loY) break;
+        const ty = Math.max(effectiveLoY, baseY - u * stepY);
+        if (fits(tx, ty)) return { x: tx, y: ty };
+        if (ty <= effectiveLoY) break;
       }
-      // 2) Only if upward is full, try slightly below within the open band
       for (let dn = 1; dn <= maxDownSteps; dn++) {
         const ty = Math.min(hiY, baseY + dn * stepY);
-        if (fits(tx, ty)) return { x: tx, y: ty, crowded: false };
+        if (fits(tx, ty)) return { x: tx, y: ty };
         if (ty >= hiY) break;
       }
     }
 
-    // Still crowded (e.g. Level 3 low bricks): stack cleanly upward above the column and fade instead of overlapping or spreading
-    const stackTopY = Math.max(58 + h / 2, loY - h - 4);
-    for (let u = 1; u <= 6; u++) {
-      const ty = Math.max(58 + h / 2, loY - u * (h + 4));
-      if (fits(anchorX, ty)) return { x: anchorX, y: ty, crowded: true };
-    }
-    return { x: anchorX, y: stackTopY, crowded: true };
+    return null;
   }
 
   function drawDropChip(d, chipObstacles, openMinY, maxChipY, alpha, hideBehindRect) {
     const isMobile = canvasScale < 0.65;
     const chipPx = canvasFontPx(10, 9);
-    const sprite = getDropChipSprite(d, chipPx, isMobile);
-    const pillW = sprite.pillW;
-    const pillH = sprite.pillH;
+    let sprite = getDropChipSprite(d, chipPx, isMobile, false);
+    const fullPillW = sprite.pillW;
+    let pillW = sprite.pillW;
+    let pillH = sprite.pillH;
 
     let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
     let drawY = d.y;
-    let drawAlpha = typeof alpha === 'number' ? alpha : 1;
+    const drawAlpha = typeof alpha === 'number' ? alpha : 1;
     if (chipObstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
       const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
-      const pos = resolveDropChipRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, chipObstacles, minY, maxY);
+      let pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, fullPillW);
+      if (!pos) {
+        // Open band is full for the full label: show the compact short tag (AP, CR, RF, CH, HF, PA, GPU, ML) inside the open band
+        sprite = getDropChipSprite(d, chipPx, isMobile, true);
+        pillW = sprite.pillW;
+        pillH = sprite.pillH;
+        pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.max(fullPillW, 240));
+        if (!pos) {
+          const loY = minY + pillH / 2;
+          const hiY = Math.max(loY, maxY - pillH / 2);
+          const effLoY = Math.min(hiY, Math.max(loY, d.y - 150));
+          pos = {
+            x: clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12),
+            y: clamp(d.y, effLoY, hiY)
+          };
+        }
+      }
       drawX = pos.x;
       drawY = pos.y;
-      if (pos.crowded) {
-        drawAlpha = Math.min(drawAlpha, 0.42);
-      }
     }
 
     const chipRect = {
