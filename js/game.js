@@ -676,16 +676,12 @@
     const decel = 6400;
 
     if (state.autopilotTimer > 0 && state.mode === 'playing' && !keys.left && !keys.right) {
-      // Autopilot tracks the lowest descending spark (or lowest active spark) while otter keeps typing
+      // Autopilot tracks the lowest active spark (largest y) while otter keeps typing
       let targetSpark = null;
       for (let i = 0; i < state.sparks.length; i++) {
         const s = state.sparks[i];
         if (s.attached) continue;
-        if (!targetSpark) {
-          targetSpark = s;
-        } else if (s.vy > 0 && targetSpark.vy <= 0) {
-          targetSpark = s;
-        } else if ((s.vy > 0) === (targetSpark.vy > 0) && s.y > targetSpark.y) {
+        if (!targetSpark || s.y > targetSpark.y) {
           targetSpark = s;
         }
       }
@@ -728,36 +724,6 @@
     }
 
     if (state.mode !== 'playing') return;
-
-    // Power-up & hazard timers
-    if (state.gpuTimer > 0) {
-      state.gpuTimer = Math.max(0, state.gpuTimer - dt);
-      if (state.gpuTimer === 0) {
-        for (let i = 0; i < state.sparks.length; i++) {
-          state.sparks[i].fireball = false;
-        }
-      }
-      updatePowerupPanel();
-    }
-
-    if (state.autopilotTimer > 0) {
-      state.autopilotTimer = Math.max(0, state.autopilotTimer - dt);
-      updatePowerupPanel();
-    }
-
-    if (state.cacheHitTimer > 0) {
-      state.cacheHitTimer = Math.max(0, state.cacheHitTimer - dt);
-      updatePowerupPanel();
-    }
-
-    if (state.leakTimer > 0) {
-      state.leakTimer = Math.max(0, state.leakTimer - dt);
-      if (state.leakTimer === 0) {
-        state.leakScale = 1;
-        state.paddle.width = state.paddle.baseWidth;
-      }
-      updatePowerupPanel();
-    }
 
     // Update falling power-up/hazard chips
     for (let i = state.drops.length - 1; i >= 0; i--) {
@@ -1792,12 +1758,12 @@
     }
   });
 
-  // Mobile touch: drag on header/HUD/playfield/hint-bar steers without scrolling; swiping on the sidebar scrolls normally
+  // Mobile touch: drag on HUD/playfield/hint-bar steers without scrolling; swiping on header/sidebar scrolls normally
   window.addEventListener('touchstart', (e) => {
     if (!e.touches.length) return;
     if (state.mode !== 'playing' && state.mode !== 'ready') return;
     const t = e.touches[0];
-    if (e.target && e.target.closest && e.target.closest('button, input, a, .overlay, .sidebar, .bottom-footer')) return;
+    if (e.target && e.target.closest && e.target.closest('button, input, a, .top-header, .overlay, .sidebar, .bottom-footer')) return;
 
     Sound.unlock();
     touchDragging = true;
@@ -1882,10 +1848,56 @@
   // ---- Main RAF Loop (Fixed Timestep) ----
   let lastTime = performance.now();
   let accumulator = 0;
+  let lastPowerupPanelSync = 0;
+
+  function updatePowerupTimers(wallDt, nowMs) {
+    if (state.mode !== 'playing' || wallDt <= 0) return;
+    let active = false;
+    let expired = false;
+
+    if (state.gpuTimer > 0) {
+      active = true;
+      state.gpuTimer = Math.max(0, state.gpuTimer - wallDt);
+      if (state.gpuTimer === 0) {
+        expired = true;
+        for (let i = 0; i < state.sparks.length; i++) {
+          state.sparks[i].fireball = false;
+        }
+      }
+    }
+
+    if (state.autopilotTimer > 0) {
+      active = true;
+      state.autopilotTimer = Math.max(0, state.autopilotTimer - wallDt);
+      if (state.autopilotTimer === 0) expired = true;
+    }
+
+    if (state.cacheHitTimer > 0) {
+      active = true;
+      state.cacheHitTimer = Math.max(0, state.cacheHitTimer - wallDt);
+      if (state.cacheHitTimer === 0) expired = true;
+    }
+
+    if (state.leakTimer > 0) {
+      active = true;
+      state.leakTimer = Math.max(0, state.leakTimer - wallDt);
+      if (state.leakTimer === 0) {
+        expired = true;
+        state.leakScale = 1;
+        state.paddle.width = state.paddle.baseWidth;
+      }
+    }
+
+    if (expired || (active && nowMs - lastPowerupPanelSync >= 100)) {
+      lastPowerupPanelSync = nowMs;
+      updatePowerupPanel();
+    }
+  }
 
   function frame(now) {
-    const rawDt = (now - lastTime) / 1000;
-    lastTime = now;
+    const wallNow = performance.now();
+    const rawDt = Math.max(0, (wallNow - lastTime) / 1000);
+    lastTime = wallNow;
     const dt = Math.min(rawDt, 0.05);
 
     fpsFrames += 1;
@@ -1895,6 +1907,8 @@
       fpsFrames = 0;
       fpsAccum = 0;
     }
+
+    updatePowerupTimers(rawDt, wallNow);
 
     accumulator += dt;
     while (accumulator >= FIXED_DT) {

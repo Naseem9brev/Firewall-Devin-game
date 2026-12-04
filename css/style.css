@@ -548,6 +548,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 248px;
 }
 
 .lb-row {
@@ -954,7 +955,6 @@ kbd {
     display: inline-flex;
   }
 
-  .top-header,
   .hud-bar {
     touch-action: none;
   }
@@ -1023,6 +1023,11 @@ kbd {
 
   .hud-bar {
     grid-template-columns: 1fr 1.6fr 0.7fr 1.3fr 0.9fr;
+    touch-action: none;
+  }
+
+  .sidebar {
+    touch-action: pan-y;
   }
 
   .hud-pb {
@@ -1066,7 +1071,7 @@ kbd {
   }
 
   .stage-canvas-wrap {
-    max-height: calc(100vh - 90px);
+    max-height: calc(100vh - 122px);
     width: auto;
     max-width: 100%;
     margin: 0 auto;
