@@ -1004,12 +1004,13 @@
     return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
   }
 
-  function resolveRect(cx, cy, w, h, obstacles, minY, maxY) {
+  function resolveRect(cx, cy, w, h, obstacles, minY, maxY, allowFallback) {
     const padX = 16;
     const minX = w / 2 + padX;
     const maxX = PLAYFIELD_W - w / 2 - padX;
     const loY = minY + h / 2;
-    const hiY = Math.max(loY, maxY - h / 2);
+    const hiY = maxY - h / 2;
+    if (loY > hiY) return allowFallback === false ? null : { x: clamp(cx, minX, maxX), y: loY };
     const baseX = clamp(cx, minX, maxX);
     const baseY = clamp(cy, loY, hiY);
     const fits = (x, y) => {
@@ -1021,18 +1022,18 @@
     };
     if (fits(baseX, baseY)) return { x: baseX, y: baseY };
 
-    const stepY = Math.max(24, Math.round(h * 0.55));
-    const dxCandidates = [0, -180, 180, -340, 340, -520, 520];
+    const stepY = Math.max(18, Math.round(h * 0.4));
+    const dxCandidates = [0, -140, 140, -280, 280, -420, 420, -560, 560];
     let best = null;
     let bestDist = Infinity;
-    for (let dyStep = 0; dyStep <= 10; dyStep++) {
-      const dyList = dyStep === 0 ? [0] : [-dyStep * stepY, dyStep * stepY];
+    for (let dyStep = 0; dyStep <= 14; dyStep++) {
+      const dyList = dyStep === 0 ? [0] : [dyStep * stepY, -dyStep * stepY];
       for (let d = 0; d < dyList.length; d++) {
         const ty = clamp(baseY + dyList[d], loY, hiY);
         for (let k = 0; k < dxCandidates.length; k++) {
           const tx = clamp(baseX + dxCandidates[k], minX, maxX);
           if (fits(tx, ty)) {
-            const dist = Math.hypot(tx - baseX, (ty - baseY) * 1.15);
+            const dist = Math.hypot(tx - baseX, (ty - baseY) * 1.1);
             if (dist < bestDist) {
               bestDist = dist;
               best = { x: tx, y: ty };
@@ -1042,7 +1043,7 @@
       }
       if (best) return best;
     }
-    return { x: baseX, y: baseY };
+    return allowFallback === false ? null : { x: baseX, y: baseY };
   }
 
   function render() {
@@ -1076,9 +1077,18 @@
 
     // 5. Falling power-up / hazard chips
     const mobileLayout = canvasScale < 0.65;
+    let openMinY = 58;
+    if (mobileLayout) {
+      openMinY = Math.max(58, Math.round(canvasFontPx(11, 9) * 1.5 + 14));
+      for (let i = 0; i < state.bricks.length; i++) {
+        const bot = state.bricks[i].y + state.bricks[i].h;
+        if (bot + 12 > openMinY) openMinY = bot + 12;
+      }
+      openMinY = Math.min(PLAYFIELD_H - 120, openMinY);
+    }
     const placedChips = mobileLayout ? [] : null;
     for (let i = 0; i < state.drops.length; i++) {
-      drawDropChip(state.drops[i], placedChips);
+      drawDropChip(state.drops[i], placedChips, openMinY);
     }
 
     // 5b. Refactor sweep beam + Code Review safety net
@@ -1158,7 +1168,7 @@
       }
     }
     for (let i = 0; i < state.popups.length; i++) {
-      drawPopup(state.popups[i], popupObstacles);
+      drawPopup(state.popups[i], popupObstacles, openMinY);
     }
 
     // 10. In-canvas banners (Ready prompt, NEW BEST!, Level Clear)
@@ -1328,7 +1338,7 @@
     ctx.restore();
   }
 
-  function drawDropChip(d, placedChips) {
+  function drawDropChip(d, placedChips, openMinY) {
     ctx.save();
     const chipPx = canvasFontPx(10, 9);
     ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
@@ -1336,15 +1346,14 @@
     let pillH = d.h;
     if (canvasScale < 0.65) {
       const textW = ctx.measureText(d.label).width;
-      pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 1.1)));
-      pillH = Math.max(d.h, Math.ceil(chipPx * 1.6));
+      pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
+      pillH = Math.max(d.h, Math.ceil(chipPx * 1.52));
     }
     let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
     let drawY = d.y;
     if (placedChips) {
-      const legendPx = canvasFontPx(11, 9);
-      const minY = Math.max(56, Math.round(legendPx * 1.45 + 12));
-      const pos = resolveRect(drawX, drawY, pillW, pillH, placedChips, minY, PLAYFIELD_H - 18);
+      const minY = typeof openMinY === 'number' ? openMinY : 58;
+      const pos = resolveRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, placedChips, minY, PLAYFIELD_H - 18, true);
       drawX = pos.x;
       drawY = pos.y;
       placedChips.push({
@@ -1464,7 +1473,7 @@
     ctx.restore();
   }
 
-  function drawPopup(pop, obstacles) {
+  function drawPopup(pop, obstacles, openMinY) {
     ctx.save();
     const a = clamp(pop.life / pop.maxLife, 0, 1);
     ctx.globalAlpha = a;
@@ -1488,7 +1497,7 @@
       maxW = Math.max(maxW, ctx.measureText(pop.pointsText).width);
     }
     const yOff = pop.title && pop.pointsText
-      ? (canvasScale < 0.65 ? Math.round(titlePx * 0.68 + subPx * 0.58) : 20)
+      ? (canvasScale < 0.65 ? Math.round(titlePx * 0.66 + subPx * 0.56) : 20)
       : 0;
     const totalH = (pop.title && pop.pointsText)
       ? Math.round(titlePx * 0.55 + yOff + subPx * 0.55)
@@ -1497,17 +1506,20 @@
     let drawX = clamp(pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
     let drawY = pop.y;
     if (obstacles) {
-      const legendPx = canvasFontPx(11, 9);
-      const minY = Math.max(58, Math.round(legendPx * 1.5 + 14));
+      const minY = typeof openMinY === 'number' ? openMinY : 58;
       const centerOffsetY = (pop.title && pop.pointsText) ? yOff / 2 : 0;
-      const pos = resolveRect(drawX, drawY + centerOffsetY, maxW + 14, totalH + 8, obstacles, minY, PLAYFIELD_H - 22);
+      const pos = resolveRect(drawX, Math.max(drawY + centerOffsetY, minY + totalH / 2), maxW + 12, totalH + 6, obstacles, minY, PLAYFIELD_H - 18, false);
+      if (!pos) {
+        ctx.restore();
+        return;
+      }
       drawX = pos.x;
       drawY = pos.y - centerOffsetY;
       obstacles.push({
-        x1: pos.x - maxW / 2 - 10,
-        y1: pos.y - totalH / 2 - 8,
-        x2: pos.x + maxW / 2 + 10,
-        y2: pos.y + totalH / 2 + 8
+        x1: pos.x - maxW / 2 - 8,
+        y1: pos.y - totalH / 2 - 6,
+        x2: pos.x + maxW / 2 + 8,
+        y2: pos.y + totalH / 2 + 6
       });
     }
 
