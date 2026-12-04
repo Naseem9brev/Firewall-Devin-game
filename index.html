@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta name="referrer" content="no-referrer" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#140f1d" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b1426'/%3E%3Cpath d='M16 4l3 9 9 3-9 3-3 9-3-9-9-3 9-3z' fill='%238ef4ff'/%3E%3C/svg%3E" />
@@ -67,7 +69,7 @@
           <span id="hud-to-beat" class="to-beat tabular">SET YOUR BEST</span>
         </div>
         <div class="pb-track" aria-hidden="true">
-          <div id="hud-pb-bar" class="pb-fill" style="width: 0%"></div>
+          <div id="hud-pb-bar" class="pb-fill"></div>
         </div>
       </div>
 
@@ -162,7 +164,7 @@
           <div class="powerup-list">
             <div id="pu-parallel" class="pu-item">
               <div class="pu-icon pu-icon-parallel" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.8"/><circle cx="4" cy="11.5" r="1.8"/><circle cx="12" cy="11.5" r="1.8"/></svg>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.8"/><circle cx="4" cy="11.5" r="1.8"/><circle cx="12" cy="11.5" r="1.8"/></svg>
               </div>
               <div class="pu-info">
                 <div class="pu-name">Parallel Agents</div>
@@ -173,23 +175,80 @@
 
             <div id="pu-gpu" class="pu-item">
               <div class="pu-icon pu-icon-gpu" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.8 1.5C8.9 4.1 6.7 5.3 6.7 7.4c0 1 .7 1.8 1.6 1.9-.3-.7-.1-1.6.6-2.2 1.2 1.1 2.2 2.5 2.2 4.1 0 2-1.6 3.5-3.6 3.5-2.1 0-3.7-1.6-3.7-3.8 0-2.5 1.8-4.2 3-5.8.7-1 1.4-2.1 2-3.6z"/></svg>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8.8 1.5C8.9 4.1 6.7 5.3 6.7 7.4c0 1 .7 1.8 1.6 1.9-.3-.7-.1-1.6.6-2.2 1.2 1.1 2.2 2.5 2.2 4.1 0 2-1.6 3.5-3.6 3.5-2.1 0-3.7-1.6-3.7-3.8 0-2.5 1.8-4.2 3-5.8.7-1 1.4-2.1 2-3.6z"/></svg>
               </div>
               <div class="pu-info">
                 <div class="pu-name">GPU Mode</div>
-                <div class="pu-desc">One spark becomes a fireball</div>
+                <div class="pu-desc">Fireball pierces bricks</div>
                 <div class="pu-timer-track"><div id="pu-gpu-bar" class="pu-timer-fill pu-fill-gpu"></div></div>
               </div>
               <span id="pu-gpu-badge" class="pu-badge">READY</span>
             </div>
 
+            <div id="pu-autopilot" class="pu-item">
+              <div class="pu-icon pu-icon-autopilot" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 2.5V4.5M8 11.5V13.5M2.5 8H4.5M11.5 8H13.5"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Autopilot</div>
+                <div class="pu-desc">Tracks spark for 6s</div>
+                <div class="pu-timer-track"><div id="pu-autopilot-bar" class="pu-timer-fill pu-fill-autopilot"></div></div>
+              </div>
+              <span id="pu-autopilot-badge" class="pu-badge">READY</span>
+            </div>
+
+            <div id="pu-codereview" class="pu-item">
+              <div class="pu-icon pu-icon-codereview" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2L13.5 4.2V8c0 3.2-2.3 5.2-5.5 6.2C4.8 13.2 2.5 11.2 2.5 8V4.2L8 2z"/><path d="M5.6 8.2L7.3 9.9L10.6 6.4"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Code Review</div>
+                <div class="pu-desc">Safety net saves 1 miss</div>
+              </div>
+              <span id="pu-codereview-badge" class="pu-badge">READY</span>
+            </div>
+
+            <div id="pu-refactor" class="pu-item">
+              <div class="pu-icon pu-icon-refactor" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 8h12M9.5 4.5L13 8l-3.5 3.5"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Refactor</div>
+                <div class="pu-desc">Clears bottom row</div>
+              </div>
+              <span id="pu-refactor-badge" class="pu-badge">INSTANT</span>
+            </div>
+
+            <div id="pu-cachehit" class="pu-item">
+              <div class="pu-icon pu-icon-cachehit" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M9.2 1.5L3.5 9h4l-.7 5.5L12.5 7h-4l.7-5.5z"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Cache Hit</div>
+                <div class="pu-desc">2× points for 10s</div>
+                <div class="pu-timer-track"><div id="pu-cachehit-bar" class="pu-timer-fill pu-fill-cachehit"></div></div>
+              </div>
+              <span id="pu-cachehit-badge" class="pu-badge">READY</span>
+            </div>
+
+            <div id="pu-hotfix" class="pu-item">
+              <div class="pu-icon pu-icon-hotfix" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 13.8S2 9.8 2 5.4C2 3.3 3.6 1.8 5.5 1.8c1.1 0 2.1.6 2.5 1.4.4-.8 1.4-1.4 2.5-1.4C12.4 1.8 14 3.3 14 5.4c0 4.4-6 8.4-6 8.4z"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Hotfix</div>
+                <div class="pu-desc">+1 life (rare, max 5)</div>
+              </div>
+              <span id="pu-hotfix-badge" class="pu-badge">RARE</span>
+            </div>
+
             <div id="pu-leak" class="pu-item">
               <div class="pu-icon pu-icon-leak" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.8C6 5 3.6 7.5 3.6 10a4.4 4.4 0 1 0 8.8 0C12.4 7.5 10 5 8 1.8z"/></svg>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.8C6 5 3.6 7.5 3.6 10a4.4 4.4 0 1 0 8.8 0C12.4 7.5 10 5 8 1.8z"/></svg>
               </div>
               <div class="pu-info">
                 <div class="pu-name">Memory Leak</div>
-                <div class="pu-desc">Shrinks your paddle on contact</div>
+                <div class="pu-desc">Shrinks paddle on hit</div>
                 <div class="pu-timer-track"><div id="pu-leak-bar" class="pu-timer-fill pu-fill-leak"></div></div>
               </div>
               <span id="pu-leak-badge" class="pu-badge pu-badge-avoid">AVOID</span>

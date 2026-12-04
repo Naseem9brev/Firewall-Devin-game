@@ -10,6 +10,7 @@
 
   const FIXED_DT = 1 / 120;
   const MAX_SPARKS = 9;
+  const MAX_LIVES = 5;
   const SPARK_RADIUS = 9;
   const PLAYFIELD_W = 1200;
   const PLAYFIELD_H = 600;
@@ -17,6 +18,8 @@
   const CHIP_H = 30;
   const CHIP_FALL_SPEED = 165;
   const GPU_DURATION = 8;
+  const AUTOPILOT_DURATION = 6;
+  const CACHE_HIT_DURATION = 10;
   const LEAK_DURATION = 10;
 
   // DOM References
@@ -42,6 +45,14 @@
   const elPuGpu = document.getElementById('pu-gpu');
   const elPuGpuBadge = document.getElementById('pu-gpu-badge');
   const elPuGpuBar = document.getElementById('pu-gpu-bar');
+  const elPuAutopilot = document.getElementById('pu-autopilot');
+  const elPuAutopilotBadge = document.getElementById('pu-autopilot-badge');
+  const elPuAutopilotBar = document.getElementById('pu-autopilot-bar');
+  const elPuCodeReview = document.getElementById('pu-codereview');
+  const elPuCodeReviewBadge = document.getElementById('pu-codereview-badge');
+  const elPuCacheHit = document.getElementById('pu-cachehit');
+  const elPuCacheHitBadge = document.getElementById('pu-cachehit-badge');
+  const elPuCacheHitBar = document.getElementById('pu-cachehit-bar');
   const elPuLeak = document.getElementById('pu-leak');
   const elPuLeakBadge = document.getElementById('pu-leak-badge');
   const elPuLeakBar = document.getElementById('pu-leak-bar');
@@ -97,6 +108,10 @@
     shakeMag: 0,
     gpuTimer: 0,
     gpuMaxDuration: GPU_DURATION,
+    autopilotTimer: 0,
+    codeReviewNet: false,
+    cacheHitTimer: 0,
+    refactorFlash: null,
     leakTimer: 0,
     leakScale: 1, // shrinks 30% per hit down to 0.50
     savedInitialsThisGameOver: false,
@@ -221,6 +236,10 @@
     state.chain = 0;
     state.gpuTimer = 0;
     state.gpuMaxDuration = (lvl.spark && lvl.spark.fireballDuration) || GPU_DURATION;
+    state.autopilotTimer = 0;
+    state.codeReviewNet = false;
+    state.cacheHitTimer = 0;
+    state.refactorFlash = null;
     state.leakTimer = 0;
     state.leakScale = 1;
     state.drops = [];
@@ -326,7 +345,9 @@
   function addScore(points, popupX, popupY, showChain) {
     if (points <= 0) return;
     const prevScore = state.score;
-    state.score += Math.round(points);
+    const mult = state.cacheHitTimer > 0 ? 2 : 1;
+    const finalPoints = Math.round(points * mult);
+    state.score += finalPoints;
 
     // Floating popup
     if (typeof popupX === 'number' && typeof popupY === 'number') {
@@ -337,7 +358,8 @@
         life: 0.95,
         maxLife: 0.95,
         title: showChain && state.chain >= 2 ? `CHAIN ×${state.chain}!` : null,
-        pointsText: `+${formatNum(points)}`,
+        pointsText: mult > 1 ? `+${formatNum(finalPoints)} (2×)` : `+${formatNum(finalPoints)}`,
+        color: mult > 1 ? '#F7D76E' : '#FFD166',
         big: showChain && state.chain >= 4
       });
     }
@@ -401,6 +423,10 @@
     const labels = {
       parallel_agents: 'PARALLEL AGENTS ×3',
       gpu_mode: 'GPU MODE',
+      autopilot: 'AUTOPILOT 6s',
+      code_review: 'CODE REVIEW NET',
+      refactor: 'REFACTOR ROW',
+      cache_hit: 'CACHE HIT 2×',
       hotfix: 'HOTFIX +1 LIFE',
       memory_leak: 'MEMORY LEAK'
     };
@@ -418,10 +444,33 @@
     });
   }
 
+  function pushPowerupPopup(title, pointsText, color) {
+    // Keep power-up popups clear above the otter sprite and its +10K! celebration text,
+    // and stagger vertically if another popup is already nearby so headings never overlap.
+    const x = clamp(state.paddle.x, 150, PLAYFIELD_W - 150);
+    let y = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
+    for (let guard = 0; guard < 8; guard++) {
+      const collides = state.popups.some(
+        (pop) => pop.title && Math.abs(pop.x - x) < 210 && Math.abs(pop.y - y) < 42
+      );
+      if (!collides) break;
+      y = Math.max(64, y - 44);
+    }
+    state.popups.push({
+      x,
+      y,
+      vy: -40,
+      life: 0.95,
+      maxLife: 0.95,
+      title,
+      pointsText: pointsText || '',
+      color: color || '#FFD166',
+      big: false
+    });
+  }
+
   function applyDrop(drop) {
     Sound.playPowerup(drop.id);
-    // Keep power-up popups clear above the otter sprite and its +10K! celebration text
-    const popupY = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
 
     if (drop.id === 'parallel_agents') {
       const existing = state.sparks.slice();
@@ -450,16 +499,7 @@
       }
       state.sparks.push(...added);
       spawnBurst(drop.x, drop.y, '#59D99B', 14);
-      state.popups.push({
-        x: state.paddle.x,
-        y: popupY,
-        vy: -40,
-        life: 0.9,
-        maxLife: 0.9,
-        title: 'PARALLEL AGENTS ×3!',
-        pointsText: '',
-        big: false
-      });
+      pushPowerupPopup('PARALLEL AGENTS ×3!', '', '#59D99B');
     } else if (drop.id === 'gpu_mode') {
       state.gpuTimer = state.gpuMaxDuration;
       if (state.sparks.length > 0) {
@@ -468,31 +508,56 @@
         target.fireball = true;
       }
       spawnBurst(drop.x, drop.y, '#FF9A3D', 18);
-      state.popups.push({
-        x: state.paddle.x,
-        y: popupY,
-        vy: -40,
-        life: 0.9,
-        maxLife: 0.9,
-        title: 'GPU MODE!',
-        pointsText: '8s FIREBALL',
-        big: false
-      });
+      pushPowerupPopup('GPU MODE!', '8s FIREBALL', '#FFD166');
+    } else if (drop.id === 'autopilot') {
+      state.autopilotTimer = AUTOPILOT_DURATION;
+      spawnBurst(drop.x, drop.y, '#7CEBFF', 16);
+      pushPowerupPopup('AUTOPILOT!', '6s AUTO-TRACK', '#7CEBFF');
+    } else if (drop.id === 'code_review') {
+      state.codeReviewNet = true;
+      spawnBurst(drop.x, drop.y, '#A69BFF', 16);
+      pushPowerupPopup('CODE REVIEW!', 'SAFETY NET READY', '#A69BFF');
+    } else if (drop.id === 'refactor') {
+      if (state.bricks.length > 0) {
+        let maxRowY = -Infinity;
+        for (let i = 0; i < state.bricks.length; i++) {
+          if (state.bricks[i].y > maxRowY) maxRowY = state.bricks[i].y;
+        }
+        state.refactorFlash = { y: maxRowY + 14, h: 36, life: 0.45, maxLife: 0.45 };
+        for (let bIdx = state.bricks.length - 1; bIdx >= 0; bIdx--) {
+          const b = state.bricks[bIdx];
+          if (Math.abs(b.y - maxRowY) > 18) continue;
+          // Bug Bricks clear immediately; Legacy Firewalls take 1 hit
+          const dmg = b.kind === 'legacy' ? 1 : b.hits;
+          b.hits -= dmg;
+          b.hitFlash = 0.2;
+          if (b.hits <= 0) {
+            state.bricks.splice(bIdx, 1);
+            state.chain = Math.min(10, state.chain + 1);
+            const pts = b.points * state.chain;
+            addScore(pts, b.x + b.w / 2, b.y + b.h / 2, false);
+            spawnBurst(b.x + b.w / 2, b.y + b.h / 2, b.kind === 'legacy' ? '#B7BACB' : b.colors.mid, 12);
+            maybeSpawnDrop(b);
+          } else {
+            Sound.playLegacyCrack(b.hits);
+            spawnBurst(b.x + b.w / 2, b.y + b.h / 2, '#DDE1EE', 8);
+          }
+        }
+        triggerShake(0.16, 5);
+      }
+      spawnBurst(drop.x, drop.y, '#FF9FD6', 16);
+      pushPowerupPopup('REFACTOR!', 'BOTTOM ROW CLEARED', '#FF9FD6');
+    } else if (drop.id === 'cache_hit') {
+      state.cacheHitTimer = CACHE_HIT_DURATION;
+      spawnBurst(drop.x, drop.y, '#F7D76E', 16);
+      pushPowerupPopup('CACHE HIT!', '2× POINTS · 10s', '#F7D76E');
     } else if (drop.id === 'hotfix') {
-      if (state.lives < 3) {
+      if (state.lives < MAX_LIVES) {
         state.lives += 1;
-        state.popups.push({
-          x: state.paddle.x,
-          y: popupY,
-          vy: -40,
-          life: 0.9,
-          maxLife: 0.9,
-          title: 'HOTFIX!',
-          pointsText: '+1 LIFE',
-          big: false
-        });
+        pushPowerupPopup('HOTFIX!', '+1 LIFE', '#9BE8DC');
       } else {
-        addScore(500, state.paddle.x, popupY, false);
+        addScore(500, state.paddle.x, state.paddle.y - 104, false);
+        pushPowerupPopup('HOTFIX!', 'MAX LIVES · +500', '#9BE8DC');
       }
       spawnBurst(drop.x, drop.y, '#9BE8DC', 14);
     } else if (drop.id === 'memory_leak') {
@@ -502,16 +567,7 @@
       otter.triggerFlinch();
       triggerShake(0.22, 6);
       spawnBurst(drop.x, drop.y, '#FF7A93', 14);
-      state.popups.push({
-        x: state.paddle.x,
-        y: popupY,
-        vy: -40,
-        life: 0.9,
-        maxLife: 0.9,
-        title: 'MEMORY LEAK!',
-        pointsText: 'PADDLE SHRUNK',
-        big: false
-      });
+      pushPowerupPopup('MEMORY LEAK!', 'PADDLE SHRUNK', '#FF7A93');
     }
 
     updateHud();
@@ -551,6 +607,10 @@
     }
     if (state.bannerTimer > 0) {
       state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+    }
+    if (state.refactorFlash) {
+      state.refactorFlash.life -= dt;
+      if (state.refactorFlash.life <= 0) state.refactorFlash = null;
     }
 
     // Otter always updates (typing idle never stops while running!)
@@ -615,7 +675,27 @@
     const accel = 5800;
     const decel = 6400;
 
-    if (keys.left && !keys.right) {
+    if (state.autopilotTimer > 0 && state.mode === 'playing' && !keys.left && !keys.right) {
+      // Autopilot tracks the lowest descending spark (or lowest active spark) while otter keeps typing
+      let targetSpark = null;
+      for (let i = 0; i < state.sparks.length; i++) {
+        const s = state.sparks[i];
+        if (s.attached) continue;
+        if (!targetSpark) {
+          targetSpark = s;
+        } else if (s.vy > 0 && targetSpark.vy <= 0) {
+          targetSpark = s;
+        } else if ((s.vy > 0) === (targetSpark.vy > 0) && s.y > targetSpark.y) {
+          targetSpark = s;
+        }
+      }
+      if (targetSpark) {
+        const target = clamp(targetSpark.x, minX, maxX);
+        const prevX = pad.x;
+        pad.x += (target - pad.x) * Math.min(1, dt * 16);
+        pad.vx = (pad.x - prevX) / dt;
+      }
+    } else if (keys.left && !keys.right) {
       pointerActive = false;
       pad.vx = Math.max(-maxSpeed, pad.vx - accel * dt);
       pad.x += pad.vx * dt;
@@ -657,6 +737,16 @@
           state.sparks[i].fireball = false;
         }
       }
+      updatePowerupPanel();
+    }
+
+    if (state.autopilotTimer > 0) {
+      state.autopilotTimer = Math.max(0, state.autopilotTimer - dt);
+      updatePowerupPanel();
+    }
+
+    if (state.cacheHitTimer > 0) {
+      state.cacheHitTimer = Math.max(0, state.cacheHitTimer - dt);
       updatePowerupPanel();
     }
 
@@ -823,6 +913,20 @@
         }
       }
 
+      // Code Review safety net saves 1 missed spark under the paddle
+      if (state.codeReviewNet && s.vy > 0 && s.y + s.r >= PLAYFIELD_H - 18) {
+        s.y = PLAYFIELD_H - 18 - s.r - 1;
+        s.vy = -Math.max(Math.abs(s.vy), s.speed * 0.35);
+        const len = Math.hypot(s.vx, s.vy);
+        s.vx = (s.vx / len) * s.speed;
+        s.vy = (s.vy / len) * s.speed;
+        state.codeReviewNet = false;
+        Sound.playPaddleHit();
+        spawnBurst(s.x, PLAYFIELD_H - 18, '#A69BFF', 16);
+        pushPowerupPopup('CODE REVIEW SAVED!', '1 MISS BLOCKED', '#A69BFF');
+        updatePowerupPanel();
+      }
+
       // Check spark fell past bottom
       if (s.y - s.r > PLAYFIELD_H + 14) {
         state.sparks.splice(i, 1);
@@ -947,6 +1051,42 @@
     // 5. Falling power-up / hazard chips
     for (let i = 0; i < state.drops.length; i++) {
       drawDropChip(state.drops[i]);
+    }
+
+    // 5b. Refactor sweep beam + Code Review safety net
+    if (state.refactorFlash) {
+      const rf = state.refactorFlash;
+      const a = clamp(rf.life / rf.maxLife, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a * 0.7;
+      const rGrad = ctx.createLinearGradient(0, rf.y - rf.h / 2, 0, rf.y + rf.h / 2);
+      rGrad.addColorStop(0, 'rgba(255, 159, 214, 0)');
+      rGrad.addColorStop(0.5, 'rgba(255, 159, 214, 0.95)');
+      rGrad.addColorStop(1, 'rgba(255, 159, 214, 0)');
+      ctx.fillStyle = rGrad;
+      ctx.fillRect(16, rf.y - rf.h / 2, PLAYFIELD_W - 32, rf.h);
+      ctx.restore();
+    }
+
+    if (state.codeReviewNet) {
+      ctx.save();
+      const netY = PLAYFIELD_H - 18;
+      ctx.strokeStyle = '#A69BFF';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 8]);
+      ctx.shadowColor = '#A69BFF';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(20, netY);
+      ctx.lineTo(PLAYFIELD_W - 20, netY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(166, 155, 255, 0.85)';
+      ctx.font = '800 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CODE REVIEW SAFETY NET', PLAYFIELD_W / 2, netY - 7);
+      ctx.restore();
     }
 
     // 6. Paddle + Devin Otter riding on top
@@ -1167,14 +1307,17 @@
     const x = p.x - p.width / 2;
     const y = p.y - p.height / 2;
 
-    // Outer pink/amber glow
-    ctx.shadowColor = state.leakTimer > 0 ? '#FF7A93' : p.glow;
+    // Outer pink/amber/cyan glow
+    ctx.shadowColor = state.leakTimer > 0 ? '#FF7A93' : state.autopilotTimer > 0 ? '#7CEBFF' : p.glow;
     ctx.shadowBlur = 16;
 
     const grad = ctx.createLinearGradient(x, y, x, y + p.height);
     if (state.leakTimer > 0) {
       grad.addColorStop(0, '#FFB4C4');
       grad.addColorStop(1, '#E65C7B');
+    } else if (state.autopilotTimer > 0) {
+      grad.addColorStop(0, '#B5F6FF');
+      grad.addColorStop(1, '#4CC9F0');
     } else {
       grad.addColorStop(0, p.colorTop);
       grad.addColorStop(1, p.colorBottom);
@@ -1261,7 +1404,7 @@
       ctx.lineWidth = 4;
       ctx.strokeStyle = 'rgba(20, 14, 28, 0.9)';
       ctx.strokeText(pop.title, pop.x, pop.y);
-      ctx.fillStyle = '#FFD166';
+      ctx.fillStyle = pop.color || '#FFD166';
       ctx.fillText(pop.title, pop.x, pop.y);
     }
 
@@ -1373,9 +1516,10 @@
     elLevelNum.textContent = state.loopCount > 0 ? `LEVEL ${numStr} · LOOP ${state.loopCount + 1}` : `LEVEL ${numStr}`;
     elLevelName.textContent = (lvl && lvl.name) || 'Hello World';
 
-    // Render 3 heart icons
+    // Render hearts (3 baseline slots, expanding up to MAX_LIVES = 5 with Hotfix)
+    const heartSlots = Math.max(3, Math.min(MAX_LIVES, state.lives));
     let heartsHtml = '';
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < heartSlots; i++) {
       const filled = i < state.lives;
       heartsHtml += `<svg class="heart-svg ${filled ? '' : 'heart-empty'}" viewBox="0 0 24 22" aria-hidden="true">
         <path d="M12 20.5S2 14.2 2 7.4C2 4 4.6 1.5 7.8 1.5c1.9 0 3.6 1 4.2 2.4.6-1.4 2.3-2.4 4.2-2.4 3.2 0 5.8 2.5 5.8 5.9 0 6.8-10 13.1-10 13.1z"
@@ -1427,6 +1571,43 @@
       elPuGpuBar.style.width = '0%';
     }
 
+    // Autopilot
+    if (elPuAutopilot) {
+      if (state.autopilotTimer > 0) {
+        elPuAutopilot.classList.add('pu-active-autopilot');
+        elPuAutopilotBadge.textContent = `${state.autopilotTimer.toFixed(1)}s`;
+        elPuAutopilotBar.style.width = `${clamp((state.autopilotTimer / AUTOPILOT_DURATION) * 100, 0, 100)}%`;
+      } else {
+        elPuAutopilot.classList.remove('pu-active-autopilot');
+        elPuAutopilotBadge.textContent = 'READY';
+        elPuAutopilotBar.style.width = '0%';
+      }
+    }
+
+    // Code Review
+    if (elPuCodeReview) {
+      if (state.codeReviewNet) {
+        elPuCodeReview.classList.add('pu-active-codereview');
+        elPuCodeReviewBadge.textContent = 'NET UP';
+      } else {
+        elPuCodeReview.classList.remove('pu-active-codereview');
+        elPuCodeReviewBadge.textContent = 'READY';
+      }
+    }
+
+    // Cache Hit
+    if (elPuCacheHit) {
+      if (state.cacheHitTimer > 0) {
+        elPuCacheHit.classList.add('pu-active-cachehit');
+        elPuCacheHitBadge.textContent = `2× ${state.cacheHitTimer.toFixed(1)}s`;
+        elPuCacheHitBar.style.width = `${clamp((state.cacheHitTimer / CACHE_HIT_DURATION) * 100, 0, 100)}%`;
+      } else {
+        elPuCacheHit.classList.remove('pu-active-cachehit');
+        elPuCacheHitBadge.textContent = 'READY';
+        elPuCacheHitBar.style.width = '0%';
+      }
+    }
+
     // Memory Leak
     if (state.leakTimer > 0) {
       elPuLeak.classList.add('pu-active-leak');
@@ -1470,13 +1651,15 @@
       const r = visible[i];
       const rank = rows.indexOf(r) + 1;
       const rankStr = String(rank).padStart(2, '0');
+      const safeInitials = String(r.initials || r.name || 'OT').slice(0, 2);
+      const safeName = String(r.name || 'OTTER');
       const avatarHtml = r.isYou
         ? '<img src="assets/otter-ref.png" alt="" />'
-        : `<span>${escapeHtml((r.initials || r.name || 'OT').slice(0, 2))}</span>`;
+        : `<span>${escapeHtml(safeInitials)}</span>`;
       html += `<li class="lb-row ${r.isYou ? 'lb-you' : ''}">
         <span class="lb-rank">${rankStr}</span>
         <span class="lb-avatar">${avatarHtml}</span>
-        <span class="lb-name">${escapeHtml(r.name)}</span>
+        <span class="lb-name">${escapeHtml(safeName)}</span>
         <span class="lb-score">${formatNum(r.score)}</span>
       </li>`;
     }
@@ -1738,6 +1921,10 @@
         bricksRemaining: state.bricks.length,
         sparksCount: state.sparks.length,
         gpuTimer: state.gpuTimer,
+        autopilotTimer: state.autopilotTimer,
+        codeReviewNet: state.codeReviewNet,
+        cacheHitTimer: state.cacheHitTimer,
+        maxLives: MAX_LIVES,
         leakTimer: state.leakTimer,
         otterState: otter.state,
         fps: currentFps
