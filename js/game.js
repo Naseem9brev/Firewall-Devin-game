@@ -359,7 +359,6 @@
       void elPbCell.offsetWidth;
       elPbCell.classList.add('pb-flash');
       if (!cheered) {
-        otter.triggerHandsUp('NEW BEST!');
         Sound.playCheer();
       }
     } else if (state.score > state.personalBest) {
@@ -854,7 +853,6 @@
       : `CLEAR BONUS +${formatNum(lvlBonus)}`;
 
     addScore(totalBonus, PLAYFIELD_W / 2, PLAYFIELD_H / 2 - 20, false);
-    otter.triggerHandsUp('LEVEL CLEAR!');
     Sound.playCheer();
     triggerShake(0.2, 5);
     updateStatusPill();
@@ -1288,13 +1286,13 @@
       ctx.strokeStyle = 'rgba(142, 244, 255, 0.45)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - 190, 398, 380, 38, 999);
+      ctx.roundRect(PLAYFIELD_W / 2 - 190, 548, 380, 34, 999);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#F6EFE4';
       ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText('PRESS SPACE OR CLICK / TAP TO LAUNCH', PLAYFIELD_W / 2, 417);
+      ctx.fillText('PRESS SPACE OR CLICK / TAP TO LAUNCH', PLAYFIELD_W / 2, 565);
     }
 
     if (state.mode === 'level_clear') {
