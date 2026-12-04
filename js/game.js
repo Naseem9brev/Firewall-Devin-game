@@ -1792,12 +1792,12 @@
     }
   });
 
-  // Mobile touch: drag anywhere outside buttons/inputs/overlays (including header/HUD) steers without scrolling; tap launches
+  // Mobile touch: drag on header/HUD/playfield/hint-bar steers without scrolling; swiping on the sidebar scrolls normally
   window.addEventListener('touchstart', (e) => {
     if (!e.touches.length) return;
     if (state.mode !== 'playing' && state.mode !== 'ready') return;
     const t = e.touches[0];
-    if (e.target && e.target.closest && e.target.closest('button, input, a, .overlay')) return;
+    if (e.target && e.target.closest && e.target.closest('button, input, a, .overlay, .sidebar, .bottom-footer')) return;
 
     Sound.unlock();
     touchDragging = true;
@@ -1953,6 +1953,32 @@
     },
     triggerHandsUp(label) {
       otter.triggerHandsUp(label || '+10K!');
+    },
+    spawnDrop(id, x, y) {
+      const defs = {
+        parallel_agents: { kind: 'powerup', label: 'PARALLEL AGENTS ×3', color: '#59D99B' },
+        gpu_mode: { kind: 'powerup', label: 'GPU MODE', color: '#FFD166' },
+        autopilot: { kind: 'powerup', label: 'AUTOPILOT 6s', color: '#7CEBFF' },
+        code_review: { kind: 'powerup', label: 'CODE REVIEW NET', color: '#A69BFF' },
+        refactor: { kind: 'powerup', label: 'REFACTOR ROW', color: '#FF9FD6' },
+        cache_hit: { kind: 'powerup', label: 'CACHE HIT 2×', color: '#F7D76E' },
+        hotfix: { kind: 'powerup', label: 'HOTFIX +1 LIFE', color: '#9BE8DC' },
+        memory_leak: { kind: 'hazard', label: 'MEMORY LEAK', color: '#FF7A93' }
+      };
+      const def = defs[id];
+      if (!def) return false;
+      state.drops.push({
+        id,
+        kind: def.kind,
+        label: def.label,
+        color: def.color,
+        x: typeof x === 'number' ? clamp(x, CHIP_W / 2 + 16, PLAYFIELD_W - CHIP_W / 2 - 16) : state.paddle.x,
+        y: typeof y === 'number' ? y : Math.max(120, state.paddle.y - 160),
+        w: CHIP_W,
+        h: CHIP_H,
+        vy: CHIP_FALL_SPEED
+      });
+      return true;
     }
   };
 
