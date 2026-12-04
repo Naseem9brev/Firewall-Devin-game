@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "id": "hello-world",
+  "number": 1,
+  "name": "Hello World",
+  "difficulty": 1,
+  "loop": {
+    "speedScalePerLoop": 1.1,
+    "appliesAfterLevel": 3,
+    "note": "Director v1 scope: 3 levels, then loop faster. Gameplay applies +10% spark speed per loop after level 3."
+  },
+  "playfield": {
+    "width": 1200,
+    "height": 600,
+    "origin": "top-left",
+    "unit": "px",
+    "aspect": "2:1"
+  },
+  "camera": {
+    "playfieldAspect": "2:1",
+    "fit": "contain",
+    "backgroundFit": "cover",
+    "maxDevicePixelRatio": 2,
+    "safeArea": {
+      "top": 24,
+      "bottom": 24,
+      "left": 32,
+      "right": 32,
+      "unit": "playfield px",
+      "note": "HUD chrome and pause controls stay outside; bricks and paddle stay inside."
+    },
+    "orientation": {
+      "landscape": "Fit playfield height; center it horizontally. HUD side panels flank it, as in the mockup.",
+      "portrait": "Fit playfield width; center vertically between the top HUD bar and the touch hint bar."
+    }
+  },
+  "background": {
+    "image": "../assets/bg-playfield-1200x600.png",
+    "imageRetina": "../assets/bg-playfield-2400x1200.png",
+    "tint": "#1E1622",
+    "grid": {
+      "color": "#FFFFFF",
+      "opacity": 0.04,
+      "spacing": 40
+    },
+    "vignette": {
+      "color": "#0D0812",
+      "opacity": 0.5
+    },
+    "lighting": {
+      "sparkGlow": {
+        "color": "#8EF4FF",
+        "radius": 140,
+        "intensity": 0.4
+      },
+      "paddleGlow": {
+        "color": "#FFD27A",
+        "radius": 120,
+        "intensity": 0.25
+      }
+    },
+    "note": "Render the PNG cover-fit inside the playfield rect, then the grid/vignette hints on top; burn them into the PNG so games with no post pipeline still match the mockup."
+  },
+  "paddle": {
+    "y": 512,
+    "width": 150,
+    "height": 16,
+    "colorTop": "#FFE08A",
+    "colorBottom": "#F5A623",
+    "glow": "#FF9AD5",
+    "glowIntensity": 0.6
+  },
+  "spark": {
+    "startX": 600,
+    "startY": 472,
+    "speed": 480,
+    "color": "#8EF4FF",
+    "fireballColor": "#FF9A3D",
+    "fireballDuration": 8
+  },
+  "brickTypes": {
+    "bug_amber": {
+      "kind": "bug",
+      "label": "Bug Brick",
+      "hits": 1,
+      "points": 100,
+      "colors": {
+        "top": "#FFC98F",
+        "mid": "#F7A85C",
+        "bottom": "#E8893A"
+      },
+      "icon": "bug",
+      "drops": "bug_brick"
+    },
+    "bug_pink": {
+      "kind": "bug",
+      "label": "Bug Brick",
+      "hits": 1,
+      "points": 100,
+      "colors": {
+        "top": "#F2A9B8",
+        "mid": "#EB8E9D",
+        "bottom": "#D96E80"
+      },
+      "icon": "bug",
+      "drops": "bug_brick"
+    },
+    "bug_violet": {
+      "kind": "bug",
+      "label": "Bug Brick",
+      "hits": 1,
+      "points": 100,
+      "colors": {
+        "top": "#B79ADE",
+        "mid": "#9B78BD",
+        "bottom": "#7A5AA3"
+      },
+      "icon": "bug",
+      "drops": "bug_brick"
+    },
+    "bug_green": {
+      "kind": "bug",
+      "label": "Bug Brick",
+      "hits": 1,
+      "points": 100,
+      "colors": {
+        "top": "#A9DDB9",
+        "mid": "#7FCB9B",
+        "bottom": "#58A874"
+      },
+      "icon": "bug",
+      "drops": "bug_brick"
+    },
+    "legacy": {
+      "kind": "legacy",
+      "label": "Legacy Firewall",
+      "hits": 3,
+      "points": 300,
+      "colors": {
+        "top": "#A9ACBE",
+        "mid": "#878A9E",
+        "bottom": "#686B80"
+      },
+      "crackColor": "#3F4152",
+      "textColor": "#DDE1EE",
+      "icon": "legacy",
+      "drops": "legacy_firewall"
+    }
+  },
+  "bricks": [
+    {
+      "id": "r0c2",
+      "type": "bug_amber",
+      "x": 294,
+      "y": 96,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r0c3",
+      "type": "bug_amber",
+      "x": 418,
+      "y": 96,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r0c4",
+      "type": "bug_amber",
+      "x": 542,
+      "y": 96,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r0c5",
+      "type": "bug_amber",
+      "x": 666,
+      "y": 96,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r0c6",
+      "type": "bug_amber",
+      "x": 790,
+      "y": 96,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c1",
+      "type": "bug_pink",
+      "x": 170,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c2",
+      "type": "bug_pink",
+      "x": 294,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c3",
+      "type": "bug_pink",
+      "x": 418,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c4",
+      "type": "bug_pink",
+      "x": 542,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c5",
+      "type": "bug_pink",
+      "x": 666,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c6",
+      "type": "bug_pink",
+      "x": 790,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r1c7",
+      "type": "bug_pink",
+      "x": 914,
+      "y": 148,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c1",
+      "type": "bug_violet",
+      "x": 170,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c2",
+      "type": "bug_violet",
+      "x": 294,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c3",
+      "type": "bug_violet",
+      "x": 418,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c4",
+      "type": "bug_violet",
+      "x": 542,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c5",
+      "type": "bug_violet",
+      "x": 666,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c6",
+      "type": "bug_violet",
+      "x": 790,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r2c7",
+      "type": "bug_violet",
+      "x": 914,
+      "y": 200,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r3c2",
+      "type": "bug_green",
+      "x": 294,
+      "y": 252,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r3c3",
+      "type": "bug_green",
+      "x": 418,
+      "y": 252,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r3c4",
+      "type": "bug_green",
+      "x": 542,
+      "y": 252,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r3c5",
+      "type": "bug_green",
+      "x": 666,
+      "y": 252,
+      "w": 116,
+      "h": 40
+    },
+    {
+      "id": "r3c6",
+      "type": "bug_green",
+      "x": 790,
+      "y": 252,
+      "w": 116,
+      "h": 40
+    }
+  ],
+  "stats": {
+    "brickCount": 24,
+    "bugBricks": 24,
+    "legacyFirewalls": 0
+  }
+}

@@ -1,0 +1,1727 @@
+/* Firewall Smash v1 — HTML5 Canvas 2D Game Engine (Gameplay Obi-Wan lane) */
+(function (global) {
+  'use strict';
+
+  const LEVEL_FILES = [
+    'levels/level-01-hello-world.json',
+    'levels/level-02-patch-tuesday.json',
+    'levels/level-03-spaghetti-stack.json'
+  ];
+
+  const FIXED_DT = 1 / 120;
+  const MAX_SPARKS = 9;
+  const SPARK_RADIUS = 9;
+  const PLAYFIELD_W = 1200;
+  const PLAYFIELD_H = 600;
+  const CHIP_W = 152;
+  const CHIP_H = 30;
+  const CHIP_FALL_SPEED = 165;
+  const GPU_DURATION = 8;
+  const LEAK_DURATION = 10;
+
+  // DOM References
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+  const stageWrap = document.getElementById('stage-wrap');
+
+  const elScore = document.getElementById('hud-score');
+  const elPbCell = document.getElementById('hud-pb-cell');
+  const elPb = document.getElementById('hud-pb');
+  const elToBeat = document.getElementById('hud-to-beat');
+  const elPbBar = document.getElementById('hud-pb-bar');
+  const elCombo = document.getElementById('hud-combo');
+  const elLevelNum = document.getElementById('hud-level-num');
+  const elLevelName = document.getElementById('hud-level-name');
+  const elLives = document.getElementById('hud-lives');
+  const elStatusPill = document.getElementById('status-pill');
+  const elStatusText = document.getElementById('status-text');
+  const elLeaderboard = document.getElementById('leaderboard-list');
+
+  const elPuParallel = document.getElementById('pu-parallel');
+  const elPuParallelBadge = document.getElementById('pu-parallel-badge');
+  const elPuGpu = document.getElementById('pu-gpu');
+  const elPuGpuBadge = document.getElementById('pu-gpu-badge');
+  const elPuGpuBar = document.getElementById('pu-gpu-bar');
+  const elPuLeak = document.getElementById('pu-leak');
+  const elPuLeakBadge = document.getElementById('pu-leak-badge');
+  const elPuLeakBar = document.getElementById('pu-leak-bar');
+
+  const btnMute = document.getElementById('btn-mute');
+  const elMuteIcon = document.getElementById('mute-icon');
+  const btnPause = document.getElementById('btn-pause');
+  const elPauseIcon = document.getElementById('pause-icon');
+
+  const overlayGameOver = document.getElementById('gameover-overlay');
+  const elGoKicker = document.getElementById('go-kicker');
+  const elGoTitle = document.getElementById('go-title');
+  const elGoScore = document.getElementById('go-score');
+  const elGoPb = document.getElementById('go-pb');
+  const elGoPbBadge = document.getElementById('go-pb-badge');
+  const formInitials = document.getElementById('initials-form');
+  const inputInitials = document.getElementById('initials-input');
+  const btnRetry = document.getElementById('btn-retry');
+
+  const overlayPause = document.getElementById('pause-overlay');
+  const btnResume = document.getElementById('btn-resume');
+  const btnRestart = document.getElementById('btn-restart');
+
+  const Storage = global.FirewallStorage;
+  const Sound = global.FirewallAudio;
+  const otter = new global.OtterController();
+
+  // Loaded data
+  let levels = [];
+  let powerupTables = null;
+  let bgImage = null;
+  let bgLoaded = false;
+
+  // Game state
+  const state = {
+    mode: 'loading', // 'loading' | 'ready' | 'playing' | 'paused' | 'level_clear' | 'gameover'
+    score: 0,
+    personalBest: Storage.getPersonalBest(),
+    beatPbThisRun: false,
+    last10kMark: 0,
+    chain: 0, // bricks broken since last paddle touch (0..10; displayed as max(1, chain))
+    levelIndex: 0, // 0, 1, 2
+    displayLevelNum: 1, // 1, 2, 3, 4, ...
+    loopCount: 0, // 0 for levels 1-3, 1 for 4-6, etc.
+    lives: 3,
+    levelLostLife: false,
+    levelClearTimer: 0,
+    levelClearBonusText: '',
+    bannerText: '',
+    bannerTimer: 0,
+    shakeTime: 0,
+    shakeMag: 0,
+    gpuTimer: 0,
+    gpuMaxDuration: GPU_DURATION,
+    leakTimer: 0,
+    leakScale: 1, // shrinks 30% per hit down to 0.50
+    savedInitialsThisGameOver: false,
+
+    paddle: {
+      x: PLAYFIELD_W / 2,
+      y: 512,
+      baseWidth: 150,
+      width: 150,
+      height: 16,
+      vx: 0,
+      colorTop: '#FFE08A',
+      colorBottom: '#F5A623',
+      glow: '#FF9AD5'
+    },
+
+    bricks: [],
+    sparks: [],
+    drops: [],
+    particles: [],
+    popups: []
+  };
+
+  // Input state
+  const keys = { left: false, right: false };
+  let pointerActive = false;
+  let pointerTargetX = PLAYFIELD_W / 2;
+  let touchDragging = false;
+  let touchStartTime = 0;
+  let touchMoved = false;
+
+  // FPS tracking
+  let fpsFrames = 0;
+  let fpsAccum = 0;
+  let currentFps = 60;
+
+  function formatNum(n) {
+    return Math.floor(n).toLocaleString('en-US');
+  }
+
+  function clamp(v, min, max) {
+    return v < min ? min : v > max ? max : v;
+  }
+
+  // ---- Asset & Level Loading ----
+  async function loadGameData() {
+    try {
+      const [lvlResults, puRes] = await Promise.all([
+        Promise.all(LEVEL_FILES.map((url) => fetch(url).then((r) => r.json()))),
+        fetch('levels/powerups.json').then((r) => r.json())
+      ]);
+      levels = lvlResults;
+      powerupTables = puRes.tables || {};
+    } catch (err) {
+      console.error('Failed to load level JSONs:', err);
+      return;
+    }
+
+    // Load retina or standard backdrop per Luke's spec (capped at DPR 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const bgSrc = dpr > 1.25 ? 'assets/bg-playfield-2400x1200.png' : 'assets/bg-playfield-1200x600.png';
+    bgImage = new Image();
+    bgImage.onload = () => {
+      bgLoaded = true;
+    };
+    bgImage.src = bgSrc;
+
+    // Configure crisp backing store resolution (max DPR 2)
+    resizeCanvasBacking();
+    startNewRun();
+  }
+
+  function resizeCanvasBacking() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(PLAYFIELD_W * dpr);
+    const targetH = Math.round(PLAYFIELD_H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function getCurrentLevelData() {
+    return levels[state.levelIndex] || levels[0];
+  }
+
+  function getLoopSpeedScale() {
+    const lvl = getCurrentLevelData();
+    const scalePerLoop = (lvl && lvl.loop && lvl.loop.speedScalePerLoop) || 1.1;
+    return Math.pow(scalePerLoop, state.loopCount);
+  }
+
+  // ---- Run & Level Setup ----
+  function startNewRun() {
+    state.score = 0;
+    state.personalBest = Storage.getPersonalBest();
+    state.beatPbThisRun = false;
+    state.last10kMark = 0;
+    otter.resetMilestones(0);
+    state.chain = 0;
+    state.levelIndex = 0;
+    state.displayLevelNum = 1;
+    state.loopCount = 0;
+    state.lives = 3;
+    state.savedInitialsThisGameOver = false;
+
+    overlayGameOver.classList.add('hidden');
+    overlayPause.classList.add('hidden');
+
+    loadLevel(0);
+    updateHud();
+    renderLeaderboard();
+  }
+
+  function loadLevel(index) {
+    state.levelIndex = index % levels.length;
+    const lvl = getCurrentLevelData();
+
+    state.levelLostLife = false;
+    state.chain = 0;
+    state.gpuTimer = 0;
+    state.gpuMaxDuration = (lvl.spark && lvl.spark.fireballDuration) || GPU_DURATION;
+    state.leakTimer = 0;
+    state.leakScale = 1;
+    state.drops = [];
+    state.particles = [];
+    state.popups = [];
+
+    // Paddle from level spec
+    const padSpec = lvl.paddle || {};
+    state.paddle.y = padSpec.y || 512;
+    state.paddle.baseWidth = padSpec.width || 140;
+    state.paddle.width = state.paddle.baseWidth;
+    state.paddle.height = padSpec.height || 16;
+    state.paddle.x = PLAYFIELD_W / 2;
+    state.paddle.vx = 0;
+    state.paddle.colorTop = padSpec.colorTop || '#FFE08A';
+    state.paddle.colorBottom = padSpec.colorBottom || '#F5A623';
+    state.paddle.glow = padSpec.glow || '#FF9AD5';
+
+    // Bricks from level spec
+    const types = lvl.brickTypes || {};
+    state.bricks = (lvl.bricks || []).map((b) => {
+      const def = types[b.type] || {
+        kind: 'bug',
+        hits: 1,
+        points: 100,
+        colors: { top: '#FFC98F', mid: '#F7A85C', bottom: '#E8893A' },
+        icon: 'bug',
+        drops: 'bug_brick'
+      };
+      return {
+        id: b.id,
+        type: b.type,
+        kind: def.kind,
+        x: b.x,
+        y: b.y,
+        w: b.w,
+        h: b.h,
+        hits: def.hits,
+        maxHits: def.hits,
+        points: def.points,
+        colors: def.colors,
+        crackColor: def.crackColor || '#3F4152',
+        textColor: def.textColor || '#DDE1EE',
+        drops: def.drops || (def.kind === 'legacy' ? 'legacy_firewall' : 'bug_brick'),
+        hitFlash: 0
+      };
+    });
+
+    resetSparkOnPaddle();
+    state.mode = 'ready';
+    updateStatusPill();
+    updateHud();
+    updatePowerupPanel();
+  }
+
+  function resetSparkOnPaddle() {
+    const lvl = getCurrentLevelData();
+    const baseSpeed = (lvl.spark && lvl.spark.speed) || 500;
+    const speed = baseSpeed * getLoopSpeedScale();
+    state.sparks = [
+      {
+        x: state.paddle.x,
+        y: state.paddle.y - state.paddle.height / 2 - SPARK_RADIUS - 3,
+        vx: 0,
+        vy: 0,
+        speed: speed,
+        r: SPARK_RADIUS,
+        attached: true,
+        fireball: false,
+        color: (lvl.spark && lvl.spark.color) || '#8EF4FF',
+        trail: []
+      }
+    ];
+    state.chain = 0;
+    state.gpuTimer = 0;
+    updateHud();
+    updatePowerupPanel();
+  }
+
+  function launchAttachedSparks() {
+    Sound.unlock();
+    let launched = false;
+    for (let i = 0; i < state.sparks.length; i++) {
+      const s = state.sparks[i];
+      if (s.attached) {
+        s.attached = false;
+        // Slight angle influenced by paddle velocity or small random tilt
+        const tilt = clamp(state.paddle.vx / 1400, -0.35, 0.35) + (Math.random() - 0.5) * 0.14;
+        const angle = -Math.PI / 2 + tilt;
+        s.vx = Math.cos(angle) * s.speed;
+        s.vy = Math.sin(angle) * s.speed;
+        launched = true;
+      }
+    }
+    if (launched) {
+      state.mode = 'playing';
+      Sound.playLaunch();
+      updateStatusPill();
+    }
+  }
+
+  // ---- Scoring, Chains, Milestones ----
+  function addScore(points, popupX, popupY, showChain) {
+    if (points <= 0) return;
+    const prevScore = state.score;
+    state.score += Math.round(points);
+
+    // Floating popup
+    if (typeof popupX === 'number' && typeof popupY === 'number') {
+      state.popups.push({
+        x: popupX,
+        y: popupY,
+        vy: -48,
+        life: 0.95,
+        maxLife: 0.95,
+        title: showChain && state.chain >= 2 ? `CHAIN ×${state.chain}!` : null,
+        pointsText: `+${formatNum(points)}`,
+        big: showChain && state.chain >= 4
+      });
+    }
+
+    // Check every 10,000-point milestone using Dooku's milestone trigger
+    let cheered = otter.onScoreChange(state.score);
+    if (cheered) {
+      state.last10kMark = Math.floor(state.score / 10000);
+      Sound.playCheer();
+    }
+
+    // Check Personal Best beat mid-run
+    const prevBest = state.personalBest;
+    if (prevBest > 0 && !state.beatPbThisRun && state.score > prevBest) {
+      state.beatPbThisRun = true;
+      state.personalBest = state.score;
+      Storage.setPersonalBest(state.score);
+      state.bannerText = 'NEW PERSONAL BEST!';
+      state.bannerTimer = 2.0;
+      elPbCell.classList.remove('pb-flash');
+      void elPbCell.offsetWidth;
+      elPbCell.classList.add('pb-flash');
+      if (!cheered) {
+        otter.triggerHandsUp('NEW BEST!');
+        Sound.playCheer();
+      }
+    } else if (state.score > state.personalBest) {
+      state.personalBest = state.score;
+      Storage.setPersonalBest(state.score);
+    }
+
+    if (prevScore !== state.score) {
+      updateHud();
+      renderLeaderboard();
+    }
+  }
+
+  // ---- Power-ups & Hazards ----
+  function maybeSpawnDrop(brick) {
+    if (!powerupTables) return;
+    const table = powerupTables[brick.drops];
+    if (!table || Math.random() > table.dropChance) return;
+
+    // Filter out memory_leak on Level 1 (Hello World teaches bounce cleanly)
+    const pool = (table.pool || []).filter((item) => {
+      if (state.displayLevelNum === 1 && item.id === 'memory_leak') return false;
+      return true;
+    });
+    if (!pool.length) return;
+
+    const totalWeight = pool.reduce((sum, item) => sum + (item.weight || 0), 0);
+    let r = Math.random() * totalWeight;
+    let chosen = pool[0];
+    for (let i = 0; i < pool.length; i++) {
+      r -= pool[i].weight || 0;
+      if (r <= 0) {
+        chosen = pool[i];
+        break;
+      }
+    }
+
+    const labels = {
+      parallel_agents: 'PARALLEL AGENTS ×3',
+      gpu_mode: 'GPU MODE',
+      hotfix: 'HOTFIX +1 LIFE',
+      memory_leak: 'MEMORY LEAK'
+    };
+
+    state.drops.push({
+      id: chosen.id,
+      kind: chosen.kind,
+      label: labels[chosen.id] || chosen.id.toUpperCase(),
+      color: chosen.color || '#59D99B',
+      x: brick.x + brick.w / 2,
+      y: brick.y + brick.h / 2,
+      w: CHIP_W,
+      h: CHIP_H,
+      vy: CHIP_FALL_SPEED
+    });
+  }
+
+  function applyDrop(drop) {
+    Sound.playPowerup(drop.id);
+
+    if (drop.id === 'parallel_agents') {
+      const existing = state.sparks.slice();
+      const added = [];
+      for (let i = 0; i < existing.length; i++) {
+        const s = existing[i];
+        if (s.attached) continue;
+        const baseAngle = Math.atan2(s.vy, s.vx);
+        const offsets = [-0.28, 0.28];
+        for (let k = 0; k < offsets.length; k++) {
+          if (state.sparks.length + added.length >= MAX_SPARKS) break;
+          const a = baseAngle + offsets[k];
+          added.push({
+            x: s.x,
+            y: s.y,
+            vx: Math.cos(a) * s.speed,
+            vy: Math.sin(a) * s.speed,
+            speed: s.speed,
+            r: SPARK_RADIUS,
+            attached: false,
+            fireball: false,
+            color: k === 0 ? '#B79ADE' : '#5DE2B8',
+            trail: []
+          });
+        }
+      }
+      state.sparks.push(...added);
+      spawnBurst(drop.x, drop.y, '#59D99B', 14);
+      state.popups.push({
+        x: state.paddle.x,
+        y: state.paddle.y - 54,
+        vy: -40,
+        life: 0.9,
+        maxLife: 0.9,
+        title: 'PARALLEL AGENTS ×3!',
+        pointsText: '',
+        big: false
+      });
+    } else if (drop.id === 'gpu_mode') {
+      state.gpuTimer = state.gpuMaxDuration;
+      if (state.sparks.length > 0) {
+        // Make one spark (the first non-fireball, or first) a fireball
+        const target = state.sparks.find((s) => !s.fireball) || state.sparks[0];
+        target.fireball = true;
+      }
+      spawnBurst(drop.x, drop.y, '#FF9A3D', 18);
+      state.popups.push({
+        x: state.paddle.x,
+        y: state.paddle.y - 54,
+        vy: -40,
+        life: 0.9,
+        maxLife: 0.9,
+        title: 'GPU MODE!',
+        pointsText: '8s FIREBALL',
+        big: false
+      });
+    } else if (drop.id === 'hotfix') {
+      if (state.lives < 3) {
+        state.lives += 1;
+        state.popups.push({
+          x: state.paddle.x,
+          y: state.paddle.y - 54,
+          vy: -40,
+          life: 0.9,
+          maxLife: 0.9,
+          title: 'HOTFIX!',
+          pointsText: '+1 LIFE',
+          big: false
+        });
+      } else {
+        addScore(500, state.paddle.x, state.paddle.y - 54, false);
+      }
+      spawnBurst(drop.x, drop.y, '#9BE8DC', 14);
+    } else if (drop.id === 'memory_leak') {
+      state.leakScale = Math.max(0.5, state.leakScale * 0.7);
+      state.leakTimer = LEAK_DURATION;
+      state.paddle.width = Math.round(state.paddle.baseWidth * state.leakScale);
+      otter.triggerFlinch();
+      triggerShake(0.22, 6);
+      spawnBurst(drop.x, drop.y, '#FF7A93', 14);
+      state.popups.push({
+        x: state.paddle.x,
+        y: state.paddle.y - 54,
+        vy: -40,
+        life: 0.9,
+        maxLife: 0.9,
+        title: 'MEMORY LEAK!',
+        pointsText: 'PADDLE SHRUNK',
+        big: false
+      });
+    }
+
+    updateHud();
+    updatePowerupPanel();
+  }
+
+  // ---- Particles & Screen Shake ----
+  function spawnBurst(x, y, color, count) {
+    const n = count || 12;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 70 + Math.random() * 210;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        life: 0.35 + Math.random() * 0.3,
+        maxLife: 0.65,
+        size: 2.5 + Math.random() * 3.5,
+        color
+      });
+    }
+  }
+
+  function triggerShake(duration, magnitude) {
+    state.shakeTime = Math.max(state.shakeTime, duration);
+    state.shakeMag = Math.max(state.shakeMag, magnitude);
+  }
+
+  // ---- Fixed-Timestep Physics ----
+  function stepPhysics(dt) {
+    // Update timers & visual effects
+    if (state.shakeTime > 0) {
+      state.shakeTime = Math.max(0, state.shakeTime - dt);
+      if (state.shakeTime === 0) state.shakeMag = 0;
+    }
+    if (state.bannerTimer > 0) {
+      state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+    }
+
+    // Otter always updates (typing idle never stops while running!)
+    const isActive = state.mode === 'playing' || state.mode === 'ready' || state.mode === 'level_clear';
+    if (isActive) {
+      let worried = false;
+      if (state.mode === 'playing') {
+        for (let i = 0; i < state.sparks.length; i++) {
+          const s = state.sparks[i];
+          if (!s.attached && s.vy > 0 && s.y > 410 && Math.abs(s.x - state.paddle.x) > state.paddle.width * 0.55) {
+            worried = true;
+            break;
+          }
+        }
+      }
+      otter.setWorried(worried);
+      otter.update(dt, state.mode === 'playing');
+    }
+
+    // Update particles & popups even during level clear
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 380 * dt;
+      p.life -= dt;
+      if (p.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.y += pop.vy * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) state.popups.splice(i, 1);
+    }
+    for (let i = 0; i < state.bricks.length; i++) {
+      if (state.bricks[i].hitFlash > 0) {
+        state.bricks[i].hitFlash = Math.max(0, state.bricks[i].hitFlash - dt);
+      }
+    }
+
+    // Level Clear transition timer
+    if (state.mode === 'level_clear') {
+      state.levelClearTimer -= dt;
+      if (state.levelClearTimer <= 0) {
+        state.displayLevelNum += 1;
+        const nextIdx = (state.levelIndex + 1) % levels.length;
+        if (nextIdx === 0) {
+          state.loopCount += 1;
+        }
+        loadLevel(nextIdx);
+      }
+      return;
+    }
+
+    if (state.mode !== 'ready' && state.mode !== 'playing') return;
+
+    // Paddle movement: smooth keyboard acceleration ramp OR direct pointer/touch
+    const pad = state.paddle;
+    const minX = 32 + pad.width / 2;
+    const maxX = PLAYFIELD_W - 32 - pad.width / 2;
+    const maxSpeed = 860;
+    const accel = 5800;
+    const decel = 6400;
+
+    if (keys.left && !keys.right) {
+      pointerActive = false;
+      pad.vx = Math.max(-maxSpeed, pad.vx - accel * dt);
+      pad.x += pad.vx * dt;
+    } else if (keys.right && !keys.left) {
+      pointerActive = false;
+      pad.vx = Math.min(maxSpeed, pad.vx + accel * dt);
+      pad.x += pad.vx * dt;
+    } else if (pointerActive) {
+      const target = clamp(pointerTargetX, minX, maxX);
+      const prevX = pad.x;
+      pad.x += (target - pad.x) * Math.min(1, dt * 36);
+      pad.vx = (pad.x - prevX) / dt;
+    } else {
+      if (Math.abs(pad.vx) <= decel * dt) {
+        pad.vx = 0;
+      } else {
+        pad.vx -= Math.sign(pad.vx) * decel * dt;
+      }
+      pad.x += pad.vx * dt;
+    }
+    pad.x = clamp(pad.x, minX, maxX);
+
+    // Keep attached sparks riding on the paddle
+    for (let i = 0; i < state.sparks.length; i++) {
+      const s = state.sparks[i];
+      if (s.attached) {
+        s.x = pad.x;
+        s.y = pad.y - pad.height / 2 - s.r - 3;
+      }
+    }
+
+    if (state.mode !== 'playing') return;
+
+    // Power-up & hazard timers
+    if (state.gpuTimer > 0) {
+      state.gpuTimer = Math.max(0, state.gpuTimer - dt);
+      if (state.gpuTimer === 0) {
+        for (let i = 0; i < state.sparks.length; i++) {
+          state.sparks[i].fireball = false;
+        }
+      }
+      updatePowerupPanel();
+    }
+
+    if (state.leakTimer > 0) {
+      state.leakTimer = Math.max(0, state.leakTimer - dt);
+      if (state.leakTimer === 0) {
+        state.leakScale = 1;
+        state.paddle.width = state.paddle.baseWidth;
+      }
+      updatePowerupPanel();
+    }
+
+    // Update falling power-up/hazard chips
+    for (let i = state.drops.length - 1; i >= 0; i--) {
+      const d = state.drops[i];
+      d.y += d.vy * dt;
+
+      // Catch with paddle
+      const padLeft = pad.x - pad.width / 2;
+      const padRight = pad.x + pad.width / 2;
+      const padTop = pad.y - pad.height / 2 - 14;
+      const padBot = pad.y + pad.height / 2 + 6;
+      if (d.x + d.w / 2 >= padLeft && d.x - d.w / 2 <= padRight && d.y + d.h / 2 >= padTop && d.y - d.h / 2 <= padBot) {
+        applyDrop(d);
+        state.drops.splice(i, 1);
+        continue;
+      }
+
+      if (d.y - d.h / 2 > PLAYFIELD_H + 20) {
+        state.drops.splice(i, 1);
+      }
+    }
+
+    // Update sparks
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      if (s.attached) continue;
+
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+
+      // Record comet trail
+      s.trail.push({ x: s.x, y: s.y });
+      if (s.trail.length > (s.fireball ? 18 : 13)) {
+        s.trail.shift();
+      }
+
+      // Wall collisions (keep inside playfield walls)
+      const wallL = 16;
+      const wallR = PLAYFIELD_W - 16;
+      const wallT = 16;
+      if (s.x - s.r < wallL) {
+        s.x = wallL + s.r;
+        s.vx = Math.abs(s.vx);
+        Sound.playWallHit();
+      } else if (s.x + s.r > wallR) {
+        s.x = wallR - s.r;
+        s.vx = -Math.abs(s.vx);
+        Sound.playWallHit();
+      }
+      if (s.y - s.r < wallT) {
+        s.y = wallT + s.r;
+        s.vy = Math.abs(s.vy);
+        Sound.playWallHit();
+      }
+
+      // Paddle collision (only when moving downward)
+      const padTop = pad.y - pad.height / 2;
+      const padBot = pad.y + pad.height / 2;
+      const padLeft = pad.x - pad.width / 2;
+      const padRight = pad.x + pad.width / 2;
+
+      if (s.vy > 0 && s.y + s.r >= padTop && s.y - s.r <= padBot && s.x + s.r >= padLeft && s.x - s.r <= padRight) {
+        const hitNorm = clamp((s.x - pad.x) / (pad.width / 2), -1, 1);
+        // Angle-by-hit-position: edges = steep (±64 deg from vertical), center = straighter up
+        const maxAngle = (64 * Math.PI) / 180;
+        const bounceAngle = -Math.PI / 2 + hitNorm * maxAngle;
+        s.vx = Math.cos(bounceAngle) * s.speed;
+        s.vy = Math.sin(bounceAngle) * s.speed;
+        s.y = padTop - s.r - 1;
+
+        // Paddle touch resets chain to ×1
+        state.chain = 0;
+        Sound.playPaddleHit();
+        spawnBurst(s.x, padTop, '#FFE08A', 6);
+        updateHud();
+      }
+
+      // Brick collisions
+      for (let bIdx = state.bricks.length - 1; bIdx >= 0; bIdx--) {
+        const b = state.bricks[bIdx];
+        const closestX = clamp(s.x, b.x, b.x + b.w);
+        const closestY = clamp(s.y, b.y, b.y + b.h);
+        const dx = s.x - closestX;
+        const dy = s.y - closestY;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq <= s.r * s.r) {
+          const isFireball = s.fireball;
+
+          // Bounce unless GPU Mode fireball pierces through a Bug Brick
+          if (!isFireball) {
+            const overlapL = s.x + s.r - b.x;
+            const overlapR = b.x + b.w - (s.x - s.r);
+            const overlapT = s.y + s.r - b.y;
+            const overlapB = b.y + b.h - (s.y - s.r);
+            const minXOverlap = Math.min(overlapL, overlapR);
+            const minYOverlap = Math.min(overlapT, overlapB);
+
+            if (minXOverlap < minYOverlap) {
+              s.vx = overlapL < overlapR ? -Math.abs(s.vx) : Math.abs(s.vx);
+              s.x += overlapL < overlapR ? -minXOverlap : minXOverlap;
+            } else {
+              s.vy = overlapT < overlapB ? -Math.abs(s.vy) : Math.abs(s.vy);
+              s.y += overlapT < overlapB ? -minYOverlap : minYOverlap;
+            }
+            // Prevent nearly-horizontal infinite loops
+            if (Math.abs(s.vy) < s.speed * 0.22) {
+              s.vy = (s.vy >= 0 ? 1 : -1) * s.speed * 0.22;
+              const len = Math.hypot(s.vx, s.vy);
+              s.vx = (s.vx / len) * s.speed;
+              s.vy = (s.vy / len) * s.speed;
+            }
+          }
+
+          // Damage brick (GPU Mode fireball breaks Legacy Firewalls in 1 hit!)
+          const dmg = isFireball ? b.hits : 1;
+          b.hits -= dmg;
+          b.hitFlash = 0.14;
+
+          if (b.hits <= 0) {
+            state.bricks.splice(bIdx, 1);
+            state.chain = Math.min(10, state.chain + 1);
+            const pts = b.points * state.chain;
+            addScore(pts, b.x + b.w / 2, b.y + b.h / 2, true);
+
+            if (b.kind === 'legacy') {
+              Sound.playLegacyBreak(state.chain);
+              triggerShake(0.18, 6.5);
+              spawnBurst(b.x + b.w / 2, b.y + b.h / 2, '#B7BACB', 18);
+            } else {
+              Sound.playBrickPop(state.chain);
+              if (state.chain >= 4) {
+                triggerShake(0.12, Math.min(7, 2.5 + state.chain * 0.5));
+              }
+              spawnBurst(b.x + b.w / 2, b.y + b.h / 2, b.colors.mid, 12);
+            }
+
+            // Combo pop animation
+            elCombo.classList.remove('combo-pop');
+            void elCombo.offsetWidth;
+            elCombo.classList.add('combo-pop');
+
+            maybeSpawnDrop(b);
+          } else {
+            // Legacy Firewall cracked
+            Sound.playLegacyCrack(b.hits);
+            triggerShake(0.08, 3);
+            spawnBurst(closestX, closestY, '#DDE1EE', 7);
+          }
+
+          // Only hit one brick per step for normal ball; fireball can pierce multiple
+          if (!isFireball) break;
+        }
+      }
+
+      // Check spark fell past bottom
+      if (s.y - s.r > PLAYFIELD_H + 14) {
+        state.sparks.splice(i, 1);
+      }
+    }
+
+    // Update Parallel Agents panel badge if spark count changed
+    updatePowerupPanel();
+
+    // Check level clear
+    if (state.bricks.length === 0) {
+      onLevelClear();
+      return;
+    }
+
+    // Check life lost (only when ALL sparks are gone)
+    if (state.sparks.length === 0) {
+      onLifeLost();
+    }
+  }
+
+  function onLevelClear() {
+    state.mode = 'level_clear';
+    state.levelClearTimer = 2.0;
+
+    const lvlBonus = 1000 * state.displayLevelNum + 500 * state.lives;
+    const noMissBonus = state.levelLostLife ? 0 : 2000;
+    const totalBonus = lvlBonus + noMissBonus;
+
+    state.levelClearBonusText = noMissBonus > 0
+      ? `CLEAR +${formatNum(lvlBonus)} · NO-MISS +${formatNum(noMissBonus)}`
+      : `CLEAR BONUS +${formatNum(lvlBonus)}`;
+
+    addScore(totalBonus, PLAYFIELD_W / 2, PLAYFIELD_H / 2 - 20, false);
+    otter.triggerHandsUp('LEVEL CLEAR!');
+    Sound.playCheer();
+    triggerShake(0.2, 5);
+    updateStatusPill();
+  }
+
+  function onLifeLost() {
+    state.lives -= 1;
+    state.levelLostLife = true;
+    state.chain = 0;
+    state.gpuTimer = 0;
+    triggerShake(0.28, 8);
+    updateHud();
+
+    if (state.lives <= 0) {
+      onGameOver();
+    } else {
+      Sound.playLifeLost();
+      resetSparkOnPaddle();
+      state.mode = 'ready';
+      updateStatusPill();
+    }
+  }
+
+  function onGameOver() {
+    state.mode = 'gameover';
+    Sound.playGameOver();
+    updateStatusPill();
+
+    const finalScore = state.score;
+    const pb = Storage.setPersonalBest(finalScore);
+    state.personalBest = pb;
+
+    elGoScore.textContent = formatNum(finalScore);
+    elGoPb.textContent = formatNum(pb);
+
+    if (state.beatPbThisRun || (finalScore > 0 && finalScore >= pb)) {
+      elGoKicker.textContent = 'NEW HIGH SCORE';
+      elGoTitle.textContent = 'OTTER LEGEND!';
+      elGoPbBadge.classList.remove('hidden');
+    } else {
+      elGoKicker.textContent = 'RUN COMPLETE';
+      elGoTitle.textContent = 'FIREWALL HELD';
+      elGoPbBadge.classList.add('hidden');
+    }
+
+    if (Storage.qualifiesForDailyBoard(finalScore)) {
+      formInitials.classList.remove('hidden');
+      inputInitials.value = Storage.getLastInitials();
+    } else {
+      formInitials.classList.add('hidden');
+    }
+
+    overlayGameOver.classList.remove('hidden');
+    updateHud();
+    renderLeaderboard();
+  }
+
+  // ---- Rendering ----
+  function render() {
+    ctx.save();
+
+    // Screen shake offset
+    if (state.shakeTime > 0 && state.shakeMag > 0) {
+      const sx = (Math.random() - 0.5) * 2 * state.shakeMag;
+      const sy = (Math.random() - 0.5) * 2 * state.shakeMag;
+      ctx.translate(sx, sy);
+    }
+
+    // 1. Backdrop (Luke's approved PNG with plum gradient, grid, vignette baked in)
+    if (bgLoaded && bgImage) {
+      ctx.drawImage(bgImage, 0, 0, PLAYFIELD_W, PLAYFIELD_H);
+    } else {
+      ctx.fillStyle = '#1E1622';
+      ctx.fillRect(0, 0, PLAYFIELD_W, PLAYFIELD_H);
+    }
+
+    // 2. Playfield header & legend (matches mockup's "THE FIREWALL" + legend)
+    drawPlayfieldChrome();
+
+    // 3. Ambient lighting glows (spark glow & paddle glow per Luke's lighting hints)
+    drawLightingGlows();
+
+    // 4. Bricks
+    for (let i = 0; i < state.bricks.length; i++) {
+      drawBrick(state.bricks[i]);
+    }
+
+    // 5. Falling power-up / hazard chips
+    for (let i = 0; i < state.drops.length; i++) {
+      drawDropChip(state.drops[i]);
+    }
+
+    // 6. Paddle + Devin Otter riding on top
+    drawPaddle();
+    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2);
+
+    // 7. Sparks + trails
+    for (let i = 0; i < state.sparks.length; i++) {
+      drawSpark(state.sparks[i]);
+    }
+
+    // 8. Particles
+    for (let i = 0; i < state.particles.length; i++) {
+      const p = state.particles[i];
+      const a = clamp(p.life / p.maxLife, 0, 1);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 9. Chain & score popups
+    for (let i = 0; i < state.popups.length; i++) {
+      drawPopup(state.popups[i]);
+    }
+
+    // 10. In-canvas banners (Ready prompt, NEW BEST!, Level Clear)
+    drawInCanvasBanners();
+
+    ctx.restore();
+  }
+
+  function drawPlayfieldChrome() {
+    ctx.save();
+    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.letterSpacing = '1.5px';
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.72)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('THE FIREWALL', 26, 26);
+
+    // Legend top right (measured so squares never overlap text)
+    ctx.textAlign = 'right';
+    const legacyLabel = 'LEGACY FIREWALLS';
+    const bugLabel = 'BUG BRICKS';
+    const rightX = PLAYFIELD_W - 26;
+    const legacyW = ctx.measureText(legacyLabel).width;
+    const bugW = ctx.measureText(bugLabel).width;
+
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
+    ctx.fillText(legacyLabel, rightX, 26);
+    ctx.fillStyle = '#878A9E';
+    ctx.fillRect(rightX - legacyW - 18, 21.5, 9, 9);
+
+    const bugRightX = rightX - legacyW - 36;
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
+    ctx.fillText(bugLabel, bugRightX, 26);
+    ctx.fillStyle = '#F7A85C';
+    ctx.fillRect(bugRightX - bugW - 18, 21.5, 9, 9);
+    ctx.restore();
+  }
+
+  function drawLightingGlows() {
+    ctx.save();
+    // Paddle glow
+    const p = state.paddle;
+    const pGrad = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, 130);
+    pGrad.addColorStop(0, 'rgba(255, 210, 122, 0.22)');
+    pGrad.addColorStop(1, 'rgba(255, 210, 122, 0)');
+    ctx.fillStyle = pGrad;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 130, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spark ambient halos
+    for (let i = 0; i < state.sparks.length; i++) {
+      const s = state.sparks[i];
+      const rad = s.fireball ? 130 : 100;
+      const g = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, rad);
+      if (s.fireball) {
+        g.addColorStop(0, 'rgba(255, 154, 61, 0.36)');
+        g.addColorStop(1, 'rgba(255, 154, 61, 0)');
+      } else {
+        g.addColorStop(0, 'rgba(142, 244, 255, 0.28)');
+        g.addColorStop(1, 'rgba(142, 244, 255, 0)');
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawBrick(b) {
+    ctx.save();
+    const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+    grad.addColorStop(0, b.colors.top);
+    grad.addColorStop(0.5, b.colors.mid);
+    grad.addColorStop(1, b.colors.bottom);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(b.x, b.y, b.w, b.h, 8);
+    ctx.fill();
+
+    // Crisp top bevel highlight
+    ctx.strokeStyle = b.hitFlash > 0 ? '#FFFFFF' : 'rgba(255, 255, 255, 0.32)';
+    ctx.lineWidth = b.hitFlash > 0 ? 2.5 : 1.2;
+    ctx.beginPath();
+    ctx.roundRect(b.x + 0.6, b.y + 0.6, b.w - 1.2, b.h - 1.2, 7.5);
+    ctx.stroke();
+
+    const cx = b.x + b.w / 2;
+    const cy = b.y + b.h / 2;
+
+    if (b.kind === 'legacy') {
+      // LEGACY label
+      ctx.fillStyle = b.textColor || '#DDE1EE';
+      ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('LEGACY', b.x + 14, cy + 0.5);
+
+      // Progressive crack lines based on damage taken (3 -> 2 -> 1)
+      const damage = b.maxHits - b.hits;
+      ctx.strokeStyle = b.crackColor || '#3F4152';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Base subtle crack icon on right
+      ctx.beginPath();
+      ctx.moveTo(b.x + b.w - 30, b.y + 10);
+      ctx.lineTo(b.x + b.w - 24, cy);
+      ctx.lineTo(b.x + b.w - 28, b.y + b.h - 10);
+      ctx.stroke();
+
+      if (damage >= 1) {
+        ctx.beginPath();
+        ctx.moveTo(b.x + b.w - 24, cy);
+        ctx.lineTo(b.x + b.w - 12, cy - 6);
+        ctx.moveTo(b.x + 48, b.y + 4);
+        ctx.lineTo(b.x + 56, cy - 2);
+        ctx.lineTo(b.x + 51, b.y + b.h - 6);
+        ctx.stroke();
+      }
+      if (damage >= 2) {
+        ctx.strokeStyle = '#242533';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(b.x + 18, b.y + 4);
+        ctx.lineTo(b.x + 32, cy + 3);
+        ctx.lineTo(b.x + 24, b.y + b.h - 4);
+        ctx.moveTo(b.x + 56, cy - 2);
+        ctx.lineTo(b.x + 76, cy + 8);
+        ctx.lineTo(b.x + 88, b.y + b.h - 4);
+        ctx.stroke();
+      }
+    } else {
+      // Cute crisp bug icon centered on Bug Brick
+      ctx.fillStyle = 'rgba(28, 18, 34, 0.52)';
+      ctx.strokeStyle = 'rgba(28, 18, 34, 0.58)';
+      ctx.lineWidth = 1.6;
+      // Body
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 1, 5.5, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Head
+      ctx.beginPath();
+      ctx.arc(cx, cy - 6, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      // Legs (3 per side)
+      for (let side = -1; side <= 1; side += 2) {
+        ctx.beginPath();
+        ctx.moveTo(cx + side * 5, cy - 2);
+        ctx.lineTo(cx + side * 9.5, cy - 4);
+        ctx.moveTo(cx + side * 5.5, cy + 1.5);
+        ctx.lineTo(cx + side * 10, cy + 1.5);
+        ctx.moveTo(cx + side * 5, cy + 5);
+        ctx.lineTo(cx + side * 9.5, cy + 7.5);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawDropChip(d) {
+    ctx.save();
+    const x = d.x - d.w / 2;
+    const y = d.y - d.h / 2;
+
+    ctx.fillStyle = 'rgba(24, 17, 36, 0.92)';
+    ctx.strokeStyle = d.color;
+    ctx.lineWidth = 1.8;
+    ctx.shadowColor = d.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.roundRect(x, y, d.w, d.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = d.color;
+    ctx.font = '800 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(d.label, d.x, d.y + 0.5);
+    ctx.restore();
+  }
+
+  function drawPaddle() {
+    ctx.save();
+    const p = state.paddle;
+    const x = p.x - p.width / 2;
+    const y = p.y - p.height / 2;
+
+    // Outer pink/amber glow
+    ctx.shadowColor = state.leakTimer > 0 ? '#FF7A93' : p.glow;
+    ctx.shadowBlur = 16;
+
+    const grad = ctx.createLinearGradient(x, y, x, y + p.height);
+    if (state.leakTimer > 0) {
+      grad.addColorStop(0, '#FFB4C4');
+      grad.addColorStop(1, '#E65C7B');
+    } else {
+      grad.addColorStop(0, p.colorTop);
+      grad.addColorStop(1, p.colorBottom);
+    }
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x, y, p.width, p.height, p.height / 2);
+    ctx.fill();
+
+    // Inner bright sheen
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath();
+    ctx.roundRect(x + 8, y + 2.5, p.width - 16, 3.5, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSpark(s) {
+    ctx.save();
+    // Comet trail
+    const len = s.trail.length;
+    for (let i = 0; i < len; i++) {
+      const pt = s.trail[i];
+      const frac = (i + 1) / len;
+      ctx.globalAlpha = frac * (s.fireball ? 0.55 : 0.4);
+      ctx.fillStyle = s.fireball ? '#FF9A3D' : s.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, s.r * frac * (s.fireball ? 1.15 : 0.85), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Spark body
+    ctx.shadowColor = s.fireball ? '#FF9A3D' : s.color;
+    ctx.shadowBlur = s.fireball ? 22 : 16;
+
+    const grad = ctx.createRadialGradient(s.x, s.y, 1, s.x, s.y, s.r * 1.2);
+    if (s.fireball) {
+      grad.addColorStop(0, '#FFF8D6');
+      grad.addColorStop(0.55, '#FFAE42');
+      grad.addColorStop(1, '#FF5722');
+    } else {
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(0.55, s.color);
+      grad.addColorStop(1, 'rgba(142, 244, 255, 0.25)');
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4-point Cognition star flare inside the spark
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    const flare = s.r * 1.45;
+    const inner = s.r * 0.35;
+    for (let i = 0; i < 8; i++) {
+      const rad = i % 2 === 0 ? flare : inner;
+      const a = (i * Math.PI) / 4;
+      const px = s.x + Math.cos(a) * rad;
+      const py = s.y + Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawPopup(pop) {
+    ctx.save();
+    const a = clamp(pop.life / pop.maxLife, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (pop.title) {
+      ctx.font = pop.big
+        ? '900 italic 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+        : '800 italic 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(20, 14, 28, 0.9)';
+      ctx.strokeText(pop.title, pop.x, pop.y);
+      ctx.fillStyle = '#FFD166';
+      ctx.fillText(pop.title, pop.x, pop.y);
+    }
+
+    if (pop.pointsText) {
+      const yOff = pop.title ? 20 : 0;
+      ctx.font = '800 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(20, 14, 28, 0.9)';
+      ctx.strokeText(pop.pointsText, pop.x, pop.y + yOff);
+      ctx.fillStyle = '#F6EFE4';
+      ctx.fillText(pop.pointsText, pop.x, pop.y + yOff);
+    }
+
+    ctx.restore();
+  }
+
+  function drawInCanvasBanners() {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (state.mode === 'ready') {
+      const pulse = 0.75 + 0.25 * Math.sin(performance.now() * 0.005);
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.72)';
+      ctx.strokeStyle = 'rgba(142, 244, 255, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(PLAYFIELD_W / 2 - 190, 398, 380, 38, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#F6EFE4';
+      ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText('PRESS SPACE OR CLICK / TAP TO LAUNCH', PLAYFIELD_W / 2, 417);
+    }
+
+    if (state.mode === 'level_clear') {
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.8)';
+      ctx.strokeStyle = '#5DE2B8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(PLAYFIELD_W / 2 - 220, 230, 440, 96, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#5DE2B8';
+      ctx.font = '900 italic 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(`LEVEL ${String(state.displayLevelNum).padStart(2, '0')} CLEARED!`, PLAYFIELD_W / 2, 265);
+
+      ctx.fillStyle = '#F6EFE4';
+      ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(state.levelClearBonusText, PLAYFIELD_W / 2, 300);
+    }
+
+    if (state.bannerTimer > 0 && state.bannerText) {
+      const a = Math.min(1, state.bannerTimer * 1.4);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.85)';
+      ctx.strokeStyle = '#5DE2B8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(PLAYFIELD_W / 2 - 150, 52, 300, 38, 999);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#5DE2B8';
+      ctx.font = '900 italic 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.fillText(state.bannerText, PLAYFIELD_W / 2, 71);
+    }
+
+    ctx.restore();
+  }
+
+  // ---- HUD & Sidebar DOM Sync ----
+  function updateHud() {
+    elScore.textContent = formatNum(state.score);
+
+    const pb = Math.max(state.personalBest, state.score);
+    elPb.textContent = formatNum(pb);
+
+    if (state.personalBest <= 0) {
+      elToBeat.textContent = 'SET YOUR BEST';
+      elPbBar.style.width = state.score > 0 ? '100%' : '0%';
+    } else if (state.beatPbThisRun || state.score >= state.personalBest) {
+      elToBeat.textContent = 'NEW BEST!';
+      elPbBar.style.width = '100%';
+    } else {
+      const rem = state.personalBest - state.score;
+      elToBeat.textContent = `${formatNum(rem)} TO BEAT`;
+      const pct = clamp((state.score / state.personalBest) * 100, 0, 100);
+      elPbBar.style.width = `${pct.toFixed(1)}%`;
+    }
+
+    elCombo.textContent = `×${Math.max(1, state.chain)}`;
+
+    const lvl = getCurrentLevelData();
+    const numStr = String(state.displayLevelNum).padStart(2, '0');
+    elLevelNum.textContent = state.loopCount > 0 ? `LEVEL ${numStr} · LOOP ${state.loopCount + 1}` : `LEVEL ${numStr}`;
+    elLevelName.textContent = (lvl && lvl.name) || 'Hello World';
+
+    // Render 3 heart icons
+    let heartsHtml = '';
+    for (let i = 0; i < 3; i++) {
+      const filled = i < state.lives;
+      heartsHtml += `<svg class="heart-svg ${filled ? '' : 'heart-empty'}" viewBox="0 0 24 22" aria-hidden="true">
+        <path d="M12 20.5S2 14.2 2 7.4C2 4 4.6 1.5 7.8 1.5c1.9 0 3.6 1 4.2 2.4.6-1.4 2.3-2.4 4.2-2.4 3.2 0 5.8 2.5 5.8 5.9 0 6.8-10 13.1-10 13.1z"
+          fill="${filled ? '#F29B7E' : 'none'}" stroke="#F29B7E" stroke-width="2"/>
+      </svg>`;
+    }
+    elLives.innerHTML = heartsHtml;
+    elLives.setAttribute('aria-label', `${state.lives} lives remaining`);
+  }
+
+  function updateStatusPill() {
+    elStatusPill.className = 'status-pill';
+    if (state.mode === 'playing') {
+      elStatusText.textContent = 'GAME IN PROGRESS';
+    } else if (state.mode === 'ready') {
+      elStatusText.textContent = 'READY TO LAUNCH';
+    } else if (state.mode === 'paused') {
+      elStatusPill.classList.add('status-paused');
+      elStatusText.textContent = 'PAUSED';
+    } else if (state.mode === 'level_clear') {
+      elStatusText.textContent = 'LEVEL CLEAR!';
+    } else if (state.mode === 'gameover') {
+      elStatusPill.classList.add('status-gameover');
+      elStatusText.textContent = 'GAME OVER';
+    } else {
+      elStatusText.textContent = 'LOADING...';
+    }
+  }
+
+  function updatePowerupPanel() {
+    // Parallel Agents
+    const sparkCount = state.sparks.length;
+    if (sparkCount > 1) {
+      elPuParallel.classList.add('pu-active');
+      elPuParallelBadge.textContent = `×${sparkCount} ACTIVE`;
+    } else {
+      elPuParallel.classList.remove('pu-active');
+      elPuParallelBadge.textContent = 'READY';
+    }
+
+    // GPU Mode
+    if (state.gpuTimer > 0) {
+      elPuGpu.classList.add('pu-active-gpu');
+      elPuGpuBadge.textContent = `${state.gpuTimer.toFixed(1)}s`;
+      elPuGpuBar.style.width = `${clamp((state.gpuTimer / state.gpuMaxDuration) * 100, 0, 100)}%`;
+    } else {
+      elPuGpu.classList.remove('pu-active-gpu');
+      elPuGpuBadge.textContent = 'READY';
+      elPuGpuBar.style.width = '0%';
+    }
+
+    // Memory Leak
+    if (state.leakTimer > 0) {
+      elPuLeak.classList.add('pu-active-leak');
+      elPuLeakBadge.textContent = `${state.leakTimer.toFixed(1)}s`;
+      elPuLeakBar.style.width = `${clamp((state.leakTimer / LEAK_DURATION) * 100, 0, 100)}%`;
+    } else {
+      elPuLeak.classList.remove('pu-active-leak');
+      elPuLeakBadge.textContent = 'AVOID';
+      elPuLeakBar.style.width = '0%';
+    }
+  }
+
+  function renderLeaderboard() {
+    const savedBoard = Storage.getDailyBoard();
+    // Merge live YOU row during active play (before saving initials)
+    const rows = savedBoard.map((entry) => Object.assign({ isYou: false }, entry));
+    if (state.mode !== 'gameover' || !state.savedInitialsThisGameOver) {
+      rows.push({
+        name: 'YOU',
+        initials: 'YOU',
+        score: state.score,
+        isYou: true
+      });
+    }
+    rows.sort((a, b) => b.score - a.score);
+
+    // Show top 6 (or up to 10 if YOU is ranked 7..10, always keep YOU visible!)
+    const youIdx = rows.findIndex((r) => r.isYou);
+    let visible = rows.slice(0, 6);
+    if (youIdx >= 6) {
+      visible = rows.slice(0, 5).concat([rows[youIdx]]);
+    }
+
+    let html = '';
+    for (let i = 0; i < visible.length; i++) {
+      const r = visible[i];
+      const rank = rows.indexOf(r) + 1;
+      const rankStr = String(rank).padStart(2, '0');
+      const avatarHtml = r.isYou
+        ? '<img src="assets/otter-ref.png" alt="" />'
+        : `<span>${escapeHtml((r.initials || r.name || 'OT').slice(0, 2))}</span>`;
+      html += `<li class="lb-row ${r.isYou ? 'lb-you' : ''}">
+        <span class="lb-rank">${rankStr}</span>
+        <span class="lb-avatar">${avatarHtml}</span>
+        <span class="lb-name">${escapeHtml(r.name)}</span>
+        <span class="lb-score">${formatNum(r.score)}</span>
+      </li>`;
+    }
+    elLeaderboard.innerHTML = html;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[c]));
+  }
+
+  // ---- Controls & UI Events ----
+  const ICON_SOUND_ON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  const ICON_SOUND_OFF = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+  const ICON_PAUSE = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>';
+  const ICON_PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
+  function togglePause(forcePause) {
+    if (state.mode === 'playing' || (forcePause && state.mode === 'playing')) {
+      state.mode = 'paused';
+      overlayPause.classList.remove('hidden');
+      elPauseIcon.innerHTML = ICON_PLAY;
+      updateStatusPill();
+    } else if (state.mode === 'paused' && !forcePause) {
+      state.mode = 'playing';
+      overlayPause.classList.add('hidden');
+      elPauseIcon.innerHTML = ICON_PAUSE;
+      updateStatusPill();
+    }
+  }
+
+  function updateMuteUi() {
+    elMuteIcon.innerHTML = Sound.muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
+    elPauseIcon.innerHTML = state.mode === 'paused' ? ICON_PLAY : ICON_PAUSE;
+  }
+
+  function clientXToPlayfieldX(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width) return PLAYFIELD_W / 2;
+    return ((clientX - rect.left) / rect.width) * PLAYFIELD_W;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    // Let initials input receive normal typing on game over
+    if (document.activeElement === inputInitials) {
+      if (e.key === 'Escape') inputInitials.blur();
+      return;
+    }
+
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      keys.left = true;
+      e.preventDefault();
+    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      keys.right = true;
+      e.preventDefault();
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      if (state.mode === 'ready') {
+        launchAttachedSparks();
+      } else if (state.mode === 'paused') {
+        togglePause(false);
+      } else if (state.mode === 'gameover') {
+        startNewRun();
+      }
+    } else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+      e.preventDefault();
+      togglePause();
+    } else if (e.key === 'm' || e.key === 'M') {
+      Sound.toggleMute();
+      updateMuteUi();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      keys.left = false;
+    } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      keys.right = false;
+    }
+  });
+
+  // Desktop mouse move & click on playfield
+  canvas.addEventListener('mousemove', (e) => {
+    if (touchDragging) return;
+    pointerActive = true;
+    pointerTargetX = clientXToPlayfieldX(e.clientX);
+  });
+
+  canvas.addEventListener('mousedown', () => {
+    Sound.unlock();
+    if (state.mode === 'ready') {
+      launchAttachedSparks();
+    }
+  });
+
+  // Mobile touch: drag anywhere on lower half (or canvas) moves paddle directly with zero offset jump; tap launches
+  window.addEventListener('touchstart', (e) => {
+    if (!e.touches.length) return;
+    const t = e.touches[0];
+    const targetTag = e.target && e.target.tagName;
+    if (targetTag === 'BUTTON' || targetTag === 'INPUT') return;
+
+    const inCanvas = e.target === canvas || stageWrap.contains(e.target);
+    const inLowerHalf = t.clientY >= window.innerHeight * 0.45;
+    if (!inCanvas && !inLowerHalf) return;
+
+    Sound.unlock();
+    touchDragging = true;
+    touchMoved = false;
+    touchStartTime = performance.now();
+    pointerActive = true;
+    pointerTargetX = clientXToPlayfieldX(t.clientX);
+  }, { passive: true });
+
+  window.addEventListener('touchmove', (e) => {
+    if (!touchDragging || !e.touches.length) return;
+    touchMoved = true;
+    pointerActive = true;
+    pointerTargetX = clientXToPlayfieldX(e.touches[0].clientX);
+  }, { passive: true });
+
+  window.addEventListener('touchend', () => {
+    if (!touchDragging) return;
+    touchDragging = false;
+    const elapsed = performance.now() - touchStartTime;
+    if (!touchMoved && elapsed < 300 && state.mode === 'ready') {
+      launchAttachedSparks();
+    }
+  }, { passive: true });
+
+  // Auto-pause when tab loses focus
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.mode === 'playing') {
+      togglePause(true);
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (state.mode === 'playing') {
+      togglePause(true);
+    }
+  });
+
+  window.addEventListener('resize', resizeCanvasBacking);
+
+  // Header & Overlay Buttons
+  btnMute.addEventListener('click', () => {
+    Sound.unlock();
+    Sound.toggleMute();
+    updateMuteUi();
+  });
+
+  btnPause.addEventListener('click', () => {
+    Sound.unlock();
+    togglePause();
+  });
+
+  btnResume.addEventListener('click', () => {
+    Sound.unlock();
+    togglePause(false);
+  });
+
+  btnRestart.addEventListener('click', () => {
+    Sound.unlock();
+    startNewRun();
+  });
+
+  btnRetry.addEventListener('click', () => {
+    Sound.unlock();
+    startNewRun();
+  });
+
+  formInitials.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (state.savedInitialsThisGameOver) return;
+    const initials = (inputInitials.value || 'DEV').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'DEV';
+    Storage.recordDailyScore(initials, state.score);
+    state.savedInitialsThisGameOver = true;
+    formInitials.classList.add('hidden');
+    renderLeaderboard();
+  });
+
+  // ---- Main RAF Loop (Fixed Timestep) ----
+  let lastTime = performance.now();
+  let accumulator = 0;
+
+  function frame(now) {
+    const rawDt = (now - lastTime) / 1000;
+    lastTime = now;
+    const dt = Math.min(rawDt, 0.05);
+
+    fpsFrames += 1;
+    fpsAccum += rawDt;
+    if (fpsAccum >= 0.5) {
+      currentFps = Math.round(fpsFrames / fpsAccum);
+      fpsFrames = 0;
+      fpsAccum = 0;
+    }
+
+    accumulator += dt;
+    while (accumulator >= FIXED_DT) {
+      stepPhysics(FIXED_DT);
+      accumulator -= FIXED_DT;
+    }
+
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // ---- Public API for Drop-in Assets (Luke / Dooku) & QA (Maul / Vader) ----
+  global.FIREWALL_SMASH = {
+    getState() {
+      return {
+        mode: state.mode,
+        score: state.score,
+        personalBest: state.personalBest,
+        chain: Math.max(1, state.chain),
+        levelNumber: state.displayLevelNum,
+        levelName: (getCurrentLevelData() || {}).name,
+        loopCount: state.loopCount,
+        lives: state.lives,
+        bricksRemaining: state.bricks.length,
+        sparksCount: state.sparks.length,
+        gpuTimer: state.gpuTimer,
+        leakTimer: state.leakTimer,
+        otterState: otter.state,
+        fps: currentFps
+      };
+    },
+    loadLevels(newLevels, newPowerups) {
+      if (Array.isArray(newLevels) && newLevels.length > 0) {
+        levels = newLevels;
+        if (newPowerups && newPowerups.tables) {
+          powerupTables = newPowerups.tables;
+        }
+        startNewRun();
+        return true;
+      }
+      return false;
+    },
+    loadOtterSprite(spec) {
+      return otter.loadSprite(spec);
+    },
+    setLevel(index) {
+      if (!levels.length) return false;
+      state.displayLevelNum = index + 1;
+      state.loopCount = Math.floor(index / levels.length);
+      loadLevel(index % levels.length);
+      return true;
+    },
+    triggerHandsUp(label) {
+      otter.triggerHandsUp(label || '+10K!');
+    }
+  };
+
+  // Init
+  updateMuteUi();
+  loadGameData();
+  requestAnimationFrame(frame);
+})(window);

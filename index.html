@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#140f1d" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b1426'/%3E%3Cpath d='M16 4l3 9 9 3-9 3-3 9-3-9-9-3 9-3z' fill='%238ef4ff'/%3E%3C/svg%3E" />
+  <title>Firewall Smash — Devin Arcade</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Title & Controls Header -->
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-kicker">
+          <span class="cognition-dots" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i>
+          </span>
+          <span>DEVIN ARCADE / BRICK BREAKER</span>
+        </div>
+        <h1 class="brand-title">
+          <span class="title-firewall">FIREWALL</span>
+          <span class="title-smash">SMASH</span>
+        </h1>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound" title="Mute / Unmute (M)">
+          <span id="mute-icon" class="icon-glyph" aria-hidden="true"></span>
+          <span class="btn-label">SOUND</span>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause or resume game" title="Pause (P / Esc)">
+          <span id="pause-icon" class="icon-glyph" aria-hidden="true"></span>
+          <span class="btn-label">PAUSE</span>
+        </button>
+        <div id="status-pill" class="status-pill status-ready">
+          <span class="status-dot"></span>
+          <span id="status-text">READY TO LAUNCH</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 5-Column HUD Bar (matches approved mockup) -->
+    <section class="hud-bar" aria-label="Game stats">
+      <div class="hud-cell hud-score">
+        <div class="hud-label">SCORE</div>
+        <div id="hud-score" class="hud-value tabular">0</div>
+      </div>
+
+      <div id="hud-pb-cell" class="hud-cell hud-pb">
+        <div class="hud-label">PERSONAL BEST</div>
+        <div class="pb-row">
+          <span id="hud-pb" class="hud-value pb-value tabular">0</span>
+          <span id="hud-to-beat" class="to-beat tabular">SET YOUR BEST</span>
+        </div>
+        <div class="pb-track" aria-hidden="true">
+          <div id="hud-pb-bar" class="pb-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="hud-cell hud-combo">
+        <div class="hud-label">COMBO</div>
+        <div id="hud-combo" class="hud-value combo-value tabular">×1</div>
+      </div>
+
+      <div class="hud-cell hud-level">
+        <div id="hud-level-num" class="hud-label">LEVEL 01</div>
+        <div id="hud-level-name" class="hud-value level-name">Hello World</div>
+      </div>
+
+      <div class="hud-cell hud-lives">
+        <div class="hud-label">LIVES</div>
+        <div id="hud-lives" class="lives-hearts" aria-label="3 lives remaining"></div>
+      </div>
+    </section>
+
+    <!-- Main 2-Column Arena + Sidebar -->
+    <main class="arena-grid">
+      <!-- Playfield Stage -->
+      <section class="stage-card" aria-label="The Firewall playfield">
+        <div class="stage-canvas-wrap" id="stage-wrap">
+          <canvas id="game-canvas" width="1200" height="600" aria-label="Firewall Smash game canvas"></canvas>
+
+          <!-- Game Over / Initials Overlay -->
+          <div id="gameover-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="go-title">
+            <div class="overlay-card">
+              <div class="overlay-kicker" id="go-kicker">RUN COMPLETE</div>
+              <h2 id="go-title" class="overlay-title">FIREWALL HELD</h2>
+              <div class="go-stats">
+                <div class="go-stat">
+                  <span class="go-stat-label">FINAL SCORE</span>
+                  <span id="go-score" class="go-stat-val tabular">0</span>
+                </div>
+                <div class="go-stat">
+                  <span class="go-stat-label">PERSONAL BEST</span>
+                  <span id="go-pb" class="go-stat-val pb-value tabular">0</span>
+                </div>
+              </div>
+              <div id="go-pb-badge" class="new-best-pill hidden">NEW PERSONAL BEST!</div>
+
+              <form id="initials-form" class="initials-form hidden">
+                <label for="initials-input" class="initials-label">TODAY'S TOP OTTERS — ENTER 3 INITIALS</label>
+                <div class="initials-row">
+                  <input id="initials-input" type="text" maxlength="3" autocomplete="off" spellcheck="false" placeholder="DEV" aria-label="3-letter initials" />
+                  <button type="submit" class="btn-secondary">SAVE</button>
+                </div>
+              </form>
+
+              <button id="btn-retry" class="btn-primary" type="button">PLAY AGAIN (SPACE)</button>
+            </div>
+          </div>
+
+          <!-- Pause Overlay -->
+          <div id="pause-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+            <div class="overlay-card overlay-compact">
+              <div class="overlay-kicker">PAUSED</div>
+              <h2 id="pause-title" class="overlay-title">OTTER TAKING A BREATHER</h2>
+              <div class="overlay-btn-row">
+                <button id="btn-resume" class="btn-primary" type="button">RESUME (SPACE)</button>
+                <button id="btn-restart" class="btn-secondary" type="button">RESTART RUN</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar: Today's Top Otters + Power-ups & Hazards -->
+      <aside class="sidebar">
+        <section class="panel leaderboard-panel" aria-label="Today's Top Otters">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">DAILY LEADERBOARD</div>
+              <h2 class="panel-title">Today's Top Otters</h2>
+            </div>
+            <span class="badge-chip">TODAY</span>
+          </div>
+          <ol id="leaderboard-list" class="leaderboard-list"></ol>
+        </section>
+
+        <section class="panel powerups-panel" aria-label="Power-ups and hazards">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">ON THE FIELD</div>
+              <h2 class="panel-title">Power-ups &amp; hazards</h2>
+            </div>
+          </div>
+
+          <div class="powerup-list">
+            <div id="pu-parallel" class="pu-item">
+              <div class="pu-icon pu-icon-parallel" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="3.5" r="1.8"/><circle cx="4" cy="11.5" r="1.8"/><circle cx="12" cy="11.5" r="1.8"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Parallel Agents</div>
+                <div class="pu-desc">Three sparks in play</div>
+              </div>
+              <span id="pu-parallel-badge" class="pu-badge">READY</span>
+            </div>
+
+            <div id="pu-gpu" class="pu-item">
+              <div class="pu-icon pu-icon-gpu" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.8 1.5C8.9 4.1 6.7 5.3 6.7 7.4c0 1 .7 1.8 1.6 1.9-.3-.7-.1-1.6.6-2.2 1.2 1.1 2.2 2.5 2.2 4.1 0 2-1.6 3.5-3.6 3.5-2.1 0-3.7-1.6-3.7-3.8 0-2.5 1.8-4.2 3-5.8.7-1 1.4-2.1 2-3.6z"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">GPU Mode</div>
+                <div class="pu-desc">One spark becomes a fireball</div>
+                <div class="pu-timer-track"><div id="pu-gpu-bar" class="pu-timer-fill pu-fill-gpu"></div></div>
+              </div>
+              <span id="pu-gpu-badge" class="pu-badge">READY</span>
+            </div>
+
+            <div id="pu-leak" class="pu-item">
+              <div class="pu-icon pu-icon-leak" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.8C6 5 3.6 7.5 3.6 10a4.4 4.4 0 1 0 8.8 0C12.4 7.5 10 5 8 1.8z"/></svg>
+              </div>
+              <div class="pu-info">
+                <div class="pu-name">Memory Leak</div>
+                <div class="pu-desc">Shrinks your paddle on contact</div>
+                <div class="pu-timer-track"><div id="pu-leak-bar" class="pu-timer-fill pu-fill-leak"></div></div>
+              </div>
+              <span id="pu-leak-badge" class="pu-badge pu-badge-avoid">AVOID</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Bottom Controls Footer -->
+    <footer class="bottom-footer">
+      <div class="controls-hints">
+        <span class="hint-group desktop-only">
+          <kbd>←</kbd><kbd>→</kbd> <span>MOVE PADDLE</span>
+        </span>
+        <span class="hint-group desktop-only">
+          <kbd>SPACE</kbd> <span>LAUNCH SPARK</span>
+        </span>
+        <span class="hint-group desktop-only">
+          <kbd>P</kbd> <span>PAUSE</span>
+        </span>
+        <span class="hint-group mobile-only">
+          <span>DRAG LOWER HALF TO MOVE · TAP TO LAUNCH</span>
+        </span>
+      </div>
+      <div class="footer-tag">DEVIN ARCADE / 01</div>
+    </footer>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/otter.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

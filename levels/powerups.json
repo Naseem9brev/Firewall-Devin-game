@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "note": "Drop tables for the brick 'drops' hook. Weights are design targets from the design doc (Bug Bricks drop 12% of the time, Legacy Firewalls 50%, Hotfix rare); Gameplay Obi-Wan owns the runtime logic and may tune freely.",
+  "tables": {
+    "bug_brick": {
+      "dropChance": 0.12,
+      "pool": [
+        {
+          "id": "parallel_agents",
+          "kind": "powerup",
+          "color": "#59D99B",
+          "weight": 0.45
+        },
+        {
+          "id": "gpu_mode",
+          "kind": "powerup",
+          "color": "#FFD166",
+          "weight": 0.35
+        },
+        {
+          "id": "memory_leak",
+          "kind": "hazard",
+          "color": "#FF7A93",
+          "weight": 0.15
+        },
+        {
+          "id": "hotfix",
+          "kind": "powerup",
+          "color": "#9BE8DC",
+          "weight": 0.05
+        }
+      ]
+    },
+    "legacy_firewall": {
+      "dropChance": 0.5,
+      "pool": [
+        {
+          "id": "parallel_agents",
+          "kind": "powerup",
+          "color": "#59D99B",
+          "weight": 0.4
+        },
+        {
+          "id": "gpu_mode",
+          "kind": "powerup",
+          "color": "#FFD166",
+          "weight": 0.4
+        },
+        {
+          "id": "memory_leak",
+          "kind": "hazard",
+          "color": "#FF7A93",
+          "weight": 0.15
+        },
+        {
+          "id": "hotfix",
+          "kind": "powerup",
+          "color": "#9BE8DC",
+          "weight": 0.05
+        }
+      ]
+    }
+  }
+}
