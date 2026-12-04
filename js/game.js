@@ -185,10 +185,66 @@
   }
 
   let canvasScale = 1;
+  let canvasDpr = 1;
+  const textSpriteCache = new Map();
+  let textSpriteCacheScaleKey = '';
+  let brickLayerCanvas = null;
+  let brickLayerCtx = null;
+  let bricksDirty = true;
+
+  function clearSpriteCache() {
+    textSpriteCache.clear();
+    bricksDirty = true;
+  }
+
+  function ensureBrickLayer() {
+    if (!brickLayerCanvas) {
+      brickLayerCanvas = document.createElement('canvas');
+      brickLayerCtx = brickLayerCanvas.getContext('2d');
+    }
+    const targetW = Math.round(PLAYFIELD_W * canvasDpr);
+    const targetH = Math.round(PLAYFIELD_H * canvasDpr);
+    if (brickLayerCanvas.width !== targetW || brickLayerCanvas.height !== targetH) {
+      brickLayerCanvas.width = targetW;
+      brickLayerCanvas.height = targetH;
+      bricksDirty = true;
+    }
+    if (bricksDirty) {
+      brickLayerCtx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+      brickLayerCtx.clearRect(0, 0, PLAYFIELD_W, PLAYFIELD_H);
+      for (let i = 0; i < state.bricks.length; i++) {
+        drawBrick(state.bricks[i], brickLayerCtx);
+      }
+      bricksDirty = false;
+    }
+  }
+
+  function getCachedSprite(key, w, h, drawFn) {
+    const cached = textSpriteCache.get(key);
+    if (cached) return cached;
+    if (textSpriteCache.size >= 96) {
+      const oldest = textSpriteCache.keys().next().value;
+      textSpriteCache.delete(oldest);
+    }
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.ceil(w * canvasDpr));
+    off.height = Math.max(1, Math.ceil(h * canvasDpr));
+    const octx = off.getContext('2d');
+    octx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+    drawFn(octx, w, h);
+    const entry = { canvas: off, w, h };
+    textSpriteCache.set(key, entry);
+    return entry;
+  }
 
   function updateCanvasScale() {
     const cssW = canvas.clientWidth || PLAYFIELD_W;
     canvasScale = Math.max(0.22, cssW / PLAYFIELD_W);
+    const scaleKey = `${Math.round(canvasScale * 1000)}@${canvasDpr}`;
+    if (scaleKey !== textSpriteCacheScaleKey) {
+      textSpriteCacheScaleKey = scaleKey;
+      clearSpriteCache();
+    }
   }
 
   function canvasFontPx(desktopPx, minCssPx) {
@@ -197,14 +253,14 @@
   }
 
   function resizeCanvasBacking() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetW = Math.round(PLAYFIELD_W * dpr);
-    const targetH = Math.round(PLAYFIELD_H * dpr);
+    canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(PLAYFIELD_W * canvasDpr);
+    const targetH = Math.round(PLAYFIELD_H * canvasDpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
     updateCanvasScale();
   }
 
@@ -300,6 +356,7 @@
         hitFlash: 0
       };
     });
+    bricksDirty = true;
 
     resetSparkOnPaddle();
     state.mode = 'ready';
@@ -480,7 +537,8 @@
       title,
       pointsText: pointsText || '',
       color: color || '#FFD166',
-      big: false
+      big: false,
+      isPowerup: true
     });
   }
 
@@ -546,6 +604,7 @@
           const dmg = b.kind === 'legacy' ? 1 : b.hits;
           b.hits -= dmg;
           b.hitFlash = 0.2;
+          bricksDirty = true;
           if (b.hits <= 0) {
             state.bricks.splice(bIdx, 1);
             state.chain = Math.min(10, state.chain + 1);
@@ -663,6 +722,7 @@
     for (let i = 0; i < state.bricks.length; i++) {
       if (state.bricks[i].hitFlash > 0) {
         state.bricks[i].hitFlash = Math.max(0, state.bricks[i].hitFlash - dt);
+        bricksDirty = true;
       }
     }
 
@@ -857,6 +917,7 @@
           const dmg = isFireball ? b.hits : 1;
           b.hits -= dmg;
           b.hitFlash = 0.14;
+          bricksDirty = true;
 
           if (b.hits <= 0) {
             state.bricks.splice(bIdx, 1);
@@ -932,6 +993,7 @@
   function onLevelClear() {
     state.mode = 'level_clear';
     state.levelClearTimer = 2.0;
+    state.drops.length = 0;
 
     const lvlBonus = 1000 * state.displayLevelNum + 500 * state.lives;
     const noMissBonus = state.levelLostLife ? 0 : 2000;
@@ -1070,25 +1132,70 @@
     // 3. Ambient lighting glows (spark glow & paddle glow per Luke's lighting hints)
     drawLightingGlows();
 
-    // 4. Bricks
-    for (let i = 0; i < state.bricks.length; i++) {
-      drawBrick(state.bricks[i]);
-    }
+    // 4. Bricks (cached offscreen layer — redrawn only when bricks change)
+    ensureBrickLayer();
+    ctx.drawImage(brickLayerCanvas, 0, 0, PLAYFIELD_W, PLAYFIELD_H);
 
     // 5. Falling power-up / hazard chips
     const mobileLayout = canvasScale < 0.65;
+    let brickFloorY = 58;
+    for (let i = 0; i < state.bricks.length; i++) {
+      const bot = state.bricks[i].y + state.bricks[i].h;
+      if (bot > brickFloorY) brickFloorY = bot;
+    }
     let openMinY = 58;
     if (mobileLayout) {
       openMinY = Math.max(58, Math.round(canvasFontPx(11, 9) * 1.5 + 14));
-      for (let i = 0; i < state.bricks.length; i++) {
-        const bot = state.bricks[i].y + state.bricks[i].h;
-        if (bot + 12 > openMinY) openMinY = bot + 12;
+      if (state.bricks.length > 0 && brickFloorY + 12 > openMinY) {
+        openMinY = brickFloorY + 12;
       }
       openMinY = Math.min(PLAYFIELD_H - 120, openMinY);
     }
+
+    // Compute active banner/prompt rects up front so chips & popups stay clear of them
+    const otterTopY = state.paddle.y - (otter.state === 'handsUp' ? 148 : 112);
+    let pbBannerRect = null;
+    if (state.bannerTimer > 0 && state.bannerText) {
+      const banPx = canvasFontPx(15, 10);
+      const pillH = mobileLayout ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
+      const pillW = mobileLayout
+        ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(state.bannerText.length * banPx * 0.68 + banPx * 2.2)))
+        : 300;
+      const minBanY = state.bricks.length > 0 ? brickFloorY + 14 : (mobileLayout ? openMinY : 58);
+      const maxBanY = Math.max(minBanY, otterTopY - pillH - 10);
+      const pillY = Math.min(minBanY, maxBanY);
+      pbBannerRect = {
+        x1: PLAYFIELD_W / 2 - pillW / 2 - 8,
+        y1: pillY - 6,
+        x2: PLAYFIELD_W / 2 + pillW / 2 + 8,
+        y2: pillY + pillH + 6,
+        y: pillY,
+        w: pillW,
+        h: pillH
+      };
+    }
+
+    let launchPromptRect = null;
+    if (state.mode === 'ready') {
+      const isTouchLayout = window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      const promptPx = mobileLayout ? canvasFontPx(20, 10.5) : (isTouchLayout ? 20 : 13);
+      const pillW = mobileLayout ? Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(30 * promptPx * 0.66 + promptPx * 1.4))) : (isTouchLayout ? 520 : 380);
+      const pillH = mobileLayout ? Math.max(44, Math.ceil(promptPx * 1.55)) : (isTouchLayout ? 42 : 34);
+      const pillY = mobileLayout ? Math.min(PLAYFIELD_H - pillH - 6, 536) : (isTouchLayout ? 544 : 548);
+      launchPromptRect = {
+        x1: PLAYFIELD_W / 2 - pillW / 2 - 12,
+        y1: pillY - 8,
+        x2: PLAYFIELD_W / 2 + pillW / 2 + 12,
+        y2: pillY + pillH + 8
+      };
+    }
+
     const placedChips = mobileLayout ? [] : null;
-    for (let i = 0; i < state.drops.length; i++) {
-      drawDropChip(state.drops[i], placedChips, openMinY);
+    if (state.mode !== 'level_clear') {
+      const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
+      for (let i = 0; i < state.drops.length; i++) {
+        drawDropChip(state.drops[i], placedChips, openMinY, chipAlpha, launchPromptRect);
+      }
     }
 
     // 5b. Refactor sweep beam + Code Review safety net
@@ -1121,16 +1228,22 @@
       ctx.setLineDash([]);
       ctx.shadowBlur = 0;
       const netPx = canvasFontPx(10, 9);
-      ctx.fillStyle = 'rgba(166, 155, 255, 0.9)';
-      ctx.font = `800 ${netPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText('CODE REVIEW SAFETY NET', PLAYFIELD_W / 2, netY - Math.max(7, Math.round(netPx * 0.55)));
+      const netSprite = getCachedSprite(`net|${netPx}`, 460, Math.ceil(netPx * 1.5), (octx, w, h) => {
+        octx.fillStyle = 'rgba(166, 155, 255, 0.9)';
+        octx.font = `800 ${netPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText('CODE REVIEW SAFETY NET', w / 2, h / 2);
+      });
+      const netTextY = netY - Math.max(7, Math.round(netPx * 0.55));
+      ctx.drawImage(netSprite.canvas, PLAYFIELD_W / 2 - netSprite.w / 2, netTextY - netSprite.h / 2, netSprite.w, netSprite.h);
       ctx.restore();
     }
 
     // 6. Paddle + Devin Otter riding on top
     drawPaddle();
-    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2);
+    const milestonePx = mobileLayout ? canvasFontPx(18, 9.5) : 18;
+    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx);
 
     // 7. Sparks + trails
     for (let i = 0; i < state.sparks.length; i++) {
@@ -1149,66 +1262,91 @@
     }
     ctx.globalAlpha = 1;
 
-    // 9. Chain & score popups
-    let popupObstacles = null;
-    if (mobileLayout) {
-      popupObstacles = placedChips.slice();
+    // 9. Power-up labels (stacked above the otter) + Chain & score popups
+    const popupObstacles = [];
+    if (mobileLayout && placedChips) {
+      for (let i = 0; i < placedChips.length; i++) popupObstacles.push(placedChips[i]);
       for (let i = 0; i < state.sparks.length; i++) {
         const s = state.sparks[i];
-        popupObstacles.push({ x1: s.x - 30, y1: s.y - 30, x2: s.x + 30, y2: s.y + 30 });
+        popupObstacles.push({ x1: s.x - 28, y1: s.y - 28, x2: s.x + 28, y2: s.y + 28 });
       }
       popupObstacles.push({
         x1: state.paddle.x - 95,
-        y1: state.paddle.y - 118,
+        y1: otterTopY,
         x2: state.paddle.x + 95,
         y2: state.paddle.y + 24
       });
-      if (state.bannerTimer > 0 && state.bannerText) {
-        popupObstacles.push({ x1: PLAYFIELD_W / 2 - 260, y1: 54, x2: PLAYFIELD_W / 2 + 260, y2: 128 });
+    }
+    if (pbBannerRect) {
+      popupObstacles.push(pbBannerRect);
+    }
+
+    // First pass: power-up labels always drawn above the otter and stacked cleanly so they never cover each other
+    const powerupPopups = [];
+    const otherPopups = [];
+    for (let i = 0; i < state.popups.length; i++) {
+      if (state.popups[i].isPowerup) powerupPopups.push(state.popups[i]);
+      else otherPopups.push(state.popups[i]);
+    }
+    if (powerupPopups.length > 0) {
+      const powerupObstacles = popupObstacles.slice();
+      const stackMinY = mobileLayout ? openMinY : (state.bricks.length > 0 ? Math.min(otterTopY - 80, brickFloorY + 10) : 58);
+      const stackMaxY = otterTopY - 4;
+      // Place newest power-up closest above the otter, older ones stacked above it
+      for (let i = powerupPopups.length - 1; i >= 0; i--) {
+        const placedRect = drawPopup(powerupPopups[i], powerupObstacles, stackMinY, stackMaxY, true);
+        if (placedRect) {
+          powerupObstacles.push(placedRect);
+          popupObstacles.push(placedRect);
+        }
       }
     }
-    for (let i = 0; i < state.popups.length; i++) {
-      drawPopup(state.popups[i], popupObstacles, openMinY);
+    for (let i = 0; i < otherPopups.length; i++) {
+      const placedRect = drawPopup(otherPopups[i], mobileLayout ? popupObstacles : null, openMinY, PLAYFIELD_H - 18, false);
+      if (placedRect && mobileLayout) {
+        popupObstacles.push(placedRect);
+      }
     }
 
     // 10. In-canvas banners (Ready prompt, NEW BEST!, Level Clear)
-    drawInCanvasBanners();
+    drawInCanvasBanners(pbBannerRect);
 
     ctx.restore();
   }
 
   function drawPlayfieldChrome() {
-    ctx.save();
     const legendPx = canvasFontPx(11, 9);
     const legendY = canvasScale < 0.65 ? Math.max(26, Math.round(legendPx * 0.72 + 4)) : 26;
-    const sq = canvasScale < 0.65 ? Math.max(9, Math.round(legendPx * 0.58)) : 9;
-    const gap = canvasScale < 0.65 ? Math.max(12, Math.round(legendPx * 0.45)) : 9;
-    ctx.font = `700 ${legendPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    ctx.letterSpacing = canvasScale < 0.65 ? '0.4px' : '1.5px';
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('THE FIREWALL', 24, legendY);
+    const chromeH = Math.max(52, Math.ceil(legendY + legendPx * 0.8 + 8));
+    const sprite = getCachedSprite(`chrome|${legendPx}|${legendY}`, PLAYFIELD_W, chromeH, (octx) => {
+      const sq = canvasScale < 0.65 ? Math.max(9, Math.round(legendPx * 0.58)) : 9;
+      const gap = canvasScale < 0.65 ? Math.max(12, Math.round(legendPx * 0.45)) : 9;
+      octx.font = `700 ${legendPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      octx.letterSpacing = canvasScale < 0.65 ? '0.4px' : '1.5px';
+      octx.fillStyle = 'rgba(200, 188, 220, 0.78)';
+      octx.textAlign = 'left';
+      octx.textBaseline = 'middle';
+      octx.fillText('THE FIREWALL', 24, legendY);
 
-    // Legend top right (measured so squares never overlap text)
-    ctx.textAlign = 'right';
-    const legacyLabel = 'LEGACY FIREWALLS';
-    const bugLabel = 'BUG BRICKS';
-    const rightX = PLAYFIELD_W - 24;
-    const legacyW = ctx.measureText(legacyLabel).width;
-    const bugW = ctx.measureText(bugLabel).width;
+      octx.textAlign = 'right';
+      const legacyLabel = 'LEGACY FIREWALLS';
+      const bugLabel = 'BUG BRICKS';
+      const rightX = PLAYFIELD_W - 24;
+      const legacyW = octx.measureText(legacyLabel).width;
+      const bugW = octx.measureText(bugLabel).width;
 
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.82)';
-    ctx.fillText(legacyLabel, rightX, legendY);
-    ctx.fillStyle = '#878A9E';
-    ctx.fillRect(rightX - legacyW - gap - sq, legendY - sq / 2, sq, sq);
+      octx.fillStyle = 'rgba(200, 188, 220, 0.82)';
+      octx.fillText(legacyLabel, rightX, legendY);
+      octx.fillStyle = '#878A9E';
+      octx.fillRect(rightX - legacyW - gap - sq, legendY - sq / 2, sq, sq);
 
-    const bugRightX = rightX - legacyW - gap * 2 - sq - 10;
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.82)';
-    ctx.fillText(bugLabel, bugRightX, legendY);
-    ctx.fillStyle = '#F7A85C';
-    ctx.fillRect(bugRightX - bugW - gap - sq, legendY - sq / 2, sq, sq);
-    ctx.restore();
+      const bugRightX = rightX - legacyW - gap * 2 - sq - 10;
+      octx.fillStyle = 'rgba(200, 188, 220, 0.82)';
+      octx.fillText(bugLabel, bugRightX, legendY);
+      octx.fillStyle = '#F7A85C';
+      octx.fillRect(bugRightX - bugW - gap - sq, legendY - sq / 2, sq, sq);
+    });
+    ctx.drawImage(sprite.canvas, 0, 0, sprite.w, sprite.h);
   }
 
   function drawLightingGlows() {
@@ -1243,112 +1381,152 @@
     ctx.restore();
   }
 
-  function drawBrick(b) {
-    ctx.save();
-    const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+  function drawBrick(b, targetCtx) {
+    const c = targetCtx || ctx;
+    c.save();
+    const grad = c.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
     grad.addColorStop(0, b.colors.top);
     grad.addColorStop(0.5, b.colors.mid);
     grad.addColorStop(1, b.colors.bottom);
 
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 8);
-    ctx.fill();
+    c.fillStyle = grad;
+    c.beginPath();
+    c.roundRect(b.x, b.y, b.w, b.h, 8);
+    c.fill();
 
     // Crisp top bevel highlight
-    ctx.strokeStyle = b.hitFlash > 0 ? '#FFFFFF' : 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = b.hitFlash > 0 ? 2.5 : 1.2;
-    ctx.beginPath();
-    ctx.roundRect(b.x + 0.6, b.y + 0.6, b.w - 1.2, b.h - 1.2, 7.5);
-    ctx.stroke();
+    c.strokeStyle = b.hitFlash > 0 ? '#FFFFFF' : 'rgba(255, 255, 255, 0.32)';
+    c.lineWidth = b.hitFlash > 0 ? 2.5 : 1.2;
+    c.beginPath();
+    c.roundRect(b.x + 0.6, b.y + 0.6, b.w - 1.2, b.h - 1.2, 7.5);
+    c.stroke();
 
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
 
     if (b.kind === 'legacy') {
-      // LEGACY label
+      // LEGACY label (cached offscreen for Level 3 mobile FPS)
       const legPx = Math.min(20, canvasFontPx(11, 8));
-      ctx.fillStyle = b.textColor || '#DDE1EE';
-      ctx.font = `800 ${legPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('LEGACY', b.x + 12, cy + 0.5);
+      const legColor = b.textColor || '#DDE1EE';
+      const legSprite = getCachedSprite(`legacy|${legPx}|${legColor}`, Math.ceil(legPx * 5.2), Math.ceil(legPx * 1.4), (octx, w, h) => {
+        octx.fillStyle = legColor;
+        octx.font = `800 ${legPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.textAlign = 'left';
+        octx.textBaseline = 'middle';
+        octx.fillText('LEGACY', 0, h / 2 + 0.5);
+      });
+      c.drawImage(legSprite.canvas, b.x + 12, cy - legSprite.h / 2, legSprite.w, legSprite.h);
 
       // Progressive crack lines based on damage taken (3 -> 2 -> 1)
       const damage = b.maxHits - b.hits;
-      ctx.strokeStyle = b.crackColor || '#3F4152';
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      c.strokeStyle = b.crackColor || '#3F4152';
+      c.lineWidth = 2;
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
 
       // Base subtle crack icon on right
-      ctx.beginPath();
-      ctx.moveTo(b.x + b.w - 30, b.y + 10);
-      ctx.lineTo(b.x + b.w - 24, cy);
-      ctx.lineTo(b.x + b.w - 28, b.y + b.h - 10);
-      ctx.stroke();
+      c.beginPath();
+      c.moveTo(b.x + b.w - 30, b.y + 10);
+      c.lineTo(b.x + b.w - 24, cy);
+      c.lineTo(b.x + b.w - 28, b.y + b.h - 10);
+      c.stroke();
 
       if (damage >= 1) {
-        ctx.beginPath();
-        ctx.moveTo(b.x + b.w - 24, cy);
-        ctx.lineTo(b.x + b.w - 12, cy - 6);
-        ctx.moveTo(b.x + 48, b.y + 4);
-        ctx.lineTo(b.x + 56, cy - 2);
-        ctx.lineTo(b.x + 51, b.y + b.h - 6);
-        ctx.stroke();
+        c.beginPath();
+        c.moveTo(b.x + b.w - 24, cy);
+        c.lineTo(b.x + b.w - 12, cy - 6);
+        c.moveTo(b.x + 48, b.y + 4);
+        c.lineTo(b.x + 56, cy - 2);
+        c.lineTo(b.x + 51, b.y + b.h - 6);
+        c.stroke();
       }
       if (damage >= 2) {
-        ctx.strokeStyle = '#242533';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.moveTo(b.x + 18, b.y + 4);
-        ctx.lineTo(b.x + 32, cy + 3);
-        ctx.lineTo(b.x + 24, b.y + b.h - 4);
-        ctx.moveTo(b.x + 56, cy - 2);
-        ctx.lineTo(b.x + 76, cy + 8);
-        ctx.lineTo(b.x + 88, b.y + b.h - 4);
-        ctx.stroke();
+        c.strokeStyle = '#242533';
+        c.lineWidth = 2.4;
+        c.beginPath();
+        c.moveTo(b.x + 18, b.y + 4);
+        c.lineTo(b.x + 32, cy + 3);
+        c.lineTo(b.x + 24, b.y + b.h - 4);
+        c.moveTo(b.x + 56, cy - 2);
+        c.lineTo(b.x + 76, cy + 8);
+        c.lineTo(b.x + 88, b.y + b.h - 4);
+        c.stroke();
       }
     } else {
       // Cute crisp bug icon centered on Bug Brick
-      ctx.fillStyle = 'rgba(28, 18, 34, 0.52)';
-      ctx.strokeStyle = 'rgba(28, 18, 34, 0.58)';
-      ctx.lineWidth = 1.6;
+      c.fillStyle = 'rgba(28, 18, 34, 0.52)';
+      c.strokeStyle = 'rgba(28, 18, 34, 0.58)';
+      c.lineWidth = 1.6;
       // Body
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + 1, 5.5, 6.5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      c.beginPath();
+      c.ellipse(cx, cy + 1, 5.5, 6.5, 0, 0, Math.PI * 2);
+      c.fill();
       // Head
-      ctx.beginPath();
-      ctx.arc(cx, cy - 6, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      c.beginPath();
+      c.arc(cx, cy - 6, 3.2, 0, Math.PI * 2);
+      c.fill();
       // Legs (3 per side)
       for (let side = -1; side <= 1; side += 2) {
-        ctx.beginPath();
-        ctx.moveTo(cx + side * 5, cy - 2);
-        ctx.lineTo(cx + side * 9.5, cy - 4);
-        ctx.moveTo(cx + side * 5.5, cy + 1.5);
-        ctx.lineTo(cx + side * 10, cy + 1.5);
-        ctx.moveTo(cx + side * 5, cy + 5);
-        ctx.lineTo(cx + side * 9.5, cy + 7.5);
-        ctx.stroke();
+        c.beginPath();
+        c.moveTo(cx + side * 5, cy - 2);
+        c.lineTo(cx + side * 9.5, cy - 4);
+        c.moveTo(cx + side * 5.5, cy + 1.5);
+        c.lineTo(cx + side * 10, cy + 1.5);
+        c.moveTo(cx + side * 5, cy + 5);
+        c.lineTo(cx + side * 9.5, cy + 7.5);
+        c.stroke();
       }
     }
 
-    ctx.restore();
+    c.restore();
   }
 
-  function drawDropChip(d, placedChips, openMinY) {
+  function getDropChipSprite(d, chipPx, isMobile) {
+    const key = `chip|${d.id}|${d.label}|${d.color}|${chipPx}|${isMobile ? 1 : 0}`;
+    const cached = textSpriteCache.get(key);
+    if (cached) return cached;
     ctx.save();
-    const chipPx = canvasFontPx(10, 9);
     ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     let pillW = d.w;
     let pillH = d.h;
-    if (canvasScale < 0.65) {
+    if (isMobile) {
       const textW = ctx.measureText(d.label).width;
       pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
       pillH = Math.max(d.h, Math.ceil(chipPx * 1.52));
     }
+    ctx.restore();
+    const pad = 14;
+    const entry = getCachedSprite(key, pillW + pad * 2, pillH + pad * 2, (octx, w, h) => {
+      octx.fillStyle = 'rgba(24, 17, 36, 0.94)';
+      octx.strokeStyle = d.color;
+      octx.lineWidth = isMobile ? 2.4 : 1.8;
+      octx.shadowColor = d.color;
+      octx.shadowBlur = 10;
+      octx.beginPath();
+      octx.roundRect(pad, pad, pillW, pillH, 10);
+      octx.fill();
+      octx.stroke();
+
+      octx.shadowBlur = 0;
+      octx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      octx.fillStyle = d.color;
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.fillText(d.label, w / 2, h / 2 + 0.5);
+    });
+    entry.pillW = pillW;
+    entry.pillH = pillH;
+    entry.pad = pad;
+    return entry;
+  }
+
+  function drawDropChip(d, placedChips, openMinY, alpha, hideBehindRect) {
+    const isMobile = canvasScale < 0.65;
+    const chipPx = canvasFontPx(10, 9);
+    const sprite = getDropChipSprite(d, chipPx, isMobile);
+    const pillW = sprite.pillW;
+    const pillH = sprite.pillH;
+
     let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
     let drawY = d.y;
     if (placedChips) {
@@ -1356,31 +1534,26 @@
       const pos = resolveRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, placedChips, minY, PLAYFIELD_H - 18, true);
       drawX = pos.x;
       drawY = pos.y;
-      placedChips.push({
-        x1: drawX - pillW / 2 - 6,
-        y1: drawY - pillH / 2 - 6,
-        x2: drawX + pillW / 2 + 6,
-        y2: drawY + pillH / 2 + 6
-      });
     }
-    const x = drawX - pillW / 2;
-    const y = drawY - pillH / 2;
 
-    ctx.fillStyle = 'rgba(24, 17, 36, 0.94)';
-    ctx.strokeStyle = d.color;
-    ctx.lineWidth = canvasScale < 0.65 ? 2.4 : 1.8;
-    ctx.shadowColor = d.color;
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.roundRect(x, y, pillW, pillH, 10);
-    ctx.fill();
-    ctx.stroke();
+    const chipRect = {
+      x1: drawX - pillW / 2 - 6,
+      y1: drawY - pillH / 2 - 6,
+      x2: drawX + pillW / 2 + 6,
+      y2: drawY + pillH / 2 + 6
+    };
+    if (hideBehindRect && rectsOverlap(chipRect, hideBehindRect)) {
+      return;
+    }
+    if (placedChips) {
+      placedChips.push(chipRect);
+    }
 
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = d.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(d.label, drawX, drawY + 0.5);
+    ctx.save();
+    if (typeof alpha === 'number' && alpha < 1) {
+      ctx.globalAlpha = alpha;
+    }
+    ctx.drawImage(sprite.canvas, drawX - sprite.w / 2, drawY - sprite.h / 2, sprite.w, sprite.h);
     ctx.restore();
   }
 
@@ -1473,20 +1646,17 @@
     ctx.restore();
   }
 
-  function drawPopup(pop, obstacles, openMinY) {
-    ctx.save();
-    const a = clamp(pop.life / pop.maxLife, 0, 1);
-    ctx.globalAlpha = a;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+  function getPopupSprite(pop, titlePx, subPx, isMobile) {
+    const key = `pop|${pop.title || ''}|${pop.pointsText || ''}|${pop.color || ''}|${pop.big ? 1 : 0}|${titlePx}|${subPx}|${isMobile ? 1 : 0}`;
+    const cached = textSpriteCache.get(key);
+    if (cached) return cached;
 
-    const titlePx = pop.big ? canvasFontPx(24, 11.5) : canvasFontPx(17, 10);
-    const subPx = canvasFontPx(14, 9);
     const titleFont = pop.big
       ? `900 italic ${titlePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
       : `800 italic ${titlePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     const subFont = `800 ${subPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
 
+    ctx.save();
     let maxW = 0;
     if (pop.title) {
       ctx.font = titleFont;
@@ -1496,58 +1666,92 @@
       ctx.font = subFont;
       maxW = Math.max(maxW, ctx.measureText(pop.pointsText).width);
     }
+    ctx.restore();
+
     const yOff = pop.title && pop.pointsText
-      ? (canvasScale < 0.65 ? Math.round(titlePx * 0.66 + subPx * 0.56) : 20)
+      ? (isMobile ? Math.round(titlePx * 0.56 + subPx * 0.48) : 20)
       : 0;
     const totalH = (pop.title && pop.pointsText)
-      ? Math.round(titlePx * 0.55 + yOff + subPx * 0.55)
-      : Math.round((pop.title ? titlePx : subPx) * 1.15);
+      ? Math.round(titlePx * 0.5 + yOff + subPx * 0.5)
+      : Math.round((pop.title ? titlePx : subPx) * 1.1);
+    const padX = Math.max(12, Math.ceil(titlePx * 0.35));
+    const padY = Math.max(10, Math.ceil(titlePx * 0.25));
+    const spriteW = Math.ceil(maxW) + padX * 2;
+    const spriteH = totalH + padY * 2;
+    const centerOffsetY = (pop.title && pop.pointsText) ? yOff / 2 : 0;
 
-    let drawX = clamp(pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
+    const entry = getCachedSprite(key, spriteW, spriteH, (octx, w, h) => {
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.lineJoin = 'round';
+      const titleY = h / 2 - centerOffsetY;
+      if (pop.title) {
+        octx.font = titleFont;
+        octx.lineWidth = isMobile ? Math.max(4, Math.round(titlePx * 0.16)) : 4;
+        octx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
+        octx.strokeText(pop.title, w / 2, titleY);
+        octx.fillStyle = pop.color || '#FFD166';
+        octx.fillText(pop.title, w / 2, titleY);
+      }
+      if (pop.pointsText) {
+        octx.font = subFont;
+        octx.lineWidth = isMobile ? Math.max(3, Math.round(subPx * 0.16)) : 3;
+        octx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
+        octx.strokeText(pop.pointsText, w / 2, titleY + yOff);
+        octx.fillStyle = '#F6EFE4';
+        octx.fillText(pop.pointsText, w / 2, titleY + yOff);
+      }
+    });
+    entry.maxW = Math.ceil(maxW);
+    entry.totalH = totalH;
+    entry.centerOffsetY = centerOffsetY;
+    return entry;
+  }
+
+  function drawPopup(pop, obstacles, openMinY, openMaxY, preferAboveOtter) {
+    const isMobile = canvasScale < 0.65;
+    const titlePx = pop.big ? canvasFontPx(24, 11.5) : canvasFontPx(17, 10);
+    const subPx = canvasFontPx(14, 9);
+    const sprite = getPopupSprite(pop, titlePx, subPx, isMobile);
+    const maxW = sprite.maxW;
+    const totalH = sprite.totalH;
+    const centerOffsetY = sprite.centerOffsetY;
+
+    let drawX = clamp(preferAboveOtter ? state.paddle.x : pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
     let drawY = pop.y;
+    let placedRect = null;
+
     if (obstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
-      const centerOffsetY = (pop.title && pop.pointsText) ? yOff / 2 : 0;
-      const pos = resolveRect(drawX, Math.max(drawY + centerOffsetY, minY + totalH / 2), maxW + 12, totalH + 6, obstacles, minY, PLAYFIELD_H - 18, false);
+      const maxY = typeof openMaxY === 'number' ? openMaxY : (PLAYFIELD_H - 18);
+      const desiredCenterY = preferAboveOtter
+        ? clamp(Math.min(drawY + centerOffsetY, maxY - totalH / 2), minY + totalH / 2, Math.max(minY + totalH / 2, maxY - totalH / 2))
+        : Math.max(drawY + centerOffsetY, minY + totalH / 2);
+      const pos = resolveRect(drawX, desiredCenterY, maxW + 12, totalH + 6, obstacles, minY, maxY, false);
       if (!pos) {
-        ctx.restore();
-        return;
+        return null;
       }
       drawX = pos.x;
       drawY = pos.y - centerOffsetY;
-      obstacles.push({
+      placedRect = {
         x1: pos.x - maxW / 2 - 8,
         y1: pos.y - totalH / 2 - 6,
         x2: pos.x + maxW / 2 + 8,
         y2: pos.y + totalH / 2 + 6
-      });
+      };
     }
 
-    if (pop.title) {
-      ctx.font = titleFont;
-      ctx.lineWidth = canvasScale < 0.65 ? Math.max(4, Math.round(titlePx * 0.16)) : 4;
-      ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
-      ctx.strokeText(pop.title, drawX, drawY);
-      ctx.fillStyle = pop.color || '#FFD166';
-      ctx.fillText(pop.title, drawX, drawY);
-    }
-
-    if (pop.pointsText) {
-      ctx.font = subFont;
-      ctx.lineWidth = canvasScale < 0.65 ? Math.max(3, Math.round(subPx * 0.16)) : 3;
-      ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
-      ctx.strokeText(pop.pointsText, drawX, drawY + yOff);
-      ctx.fillStyle = '#F6EFE4';
-      ctx.fillText(pop.pointsText, drawX, drawY + yOff);
-    }
-
+    const a = clamp(pop.life / pop.maxLife, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.drawImage(sprite.canvas, drawX - sprite.w / 2, drawY + centerOffsetY - sprite.h / 2, sprite.w, sprite.h);
     ctx.restore();
+    return placedRect;
   }
 
-  function drawInCanvasBanners() {
+  function drawInCanvasBanners(pbBannerRect) {
     ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    const isMobile = canvasScale < 0.65;
 
     if (state.mode === 'ready') {
       const isTouchLayout = window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
@@ -1557,59 +1761,71 @@
       const promptText = isTouchLayout
         ? 'TAP TO LAUNCH · DRAG TO STEER'
         : 'PRESS SPACE OR CLICK TO LAUNCH';
-      const promptPx = canvasScale < 0.65
+      const promptPx = isMobile
         ? canvasFontPx(20, 10.5)
         : (isTouchLayout ? 20 : 13);
-      ctx.font = `${isTouchLayout || canvasScale < 0.65 ? 900 : 800} ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
 
       let pillW = isTouchLayout ? 520 : 380;
       let pillH = isTouchLayout ? 42 : 34;
       let pillY = isTouchLayout ? 544 : 548;
-      if (canvasScale < 0.65) {
+      if (isMobile) {
+        ctx.font = `900 ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         pillW = Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(ctx.measureText(promptText).width + promptPx * 1.4)));
         pillH = Math.max(44, Math.ceil(promptPx * 1.55));
         pillY = Math.min(PLAYFIELD_H - pillH - 6, 536);
       }
+      const promptSprite = getCachedSprite(`ready|${promptText}|${promptPx}|${pillW}x${pillH}`, pillW + 8, pillH + 8, (octx, w, h) => {
+        octx.fillStyle = 'rgba(20, 14, 28, 0.82)';
+        octx.strokeStyle = 'rgba(142, 244, 255, 0.6)';
+        octx.lineWidth = isTouchLayout || isMobile ? 2.4 : 1.5;
+        octx.beginPath();
+        octx.roundRect(4, 4, pillW, pillH, 999);
+        octx.fill();
+        octx.stroke();
 
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.82)';
-      ctx.strokeStyle = 'rgba(142, 244, 255, 0.6)';
-      ctx.lineWidth = isTouchLayout || canvasScale < 0.65 ? 2.4 : 1.5;
-      ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - pillW / 2, pillY, pillW, pillH, 999);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#F6EFE4';
-      ctx.fillText(promptText, PLAYFIELD_W / 2, pillY + pillH / 2);
+        octx.fillStyle = '#F6EFE4';
+        octx.font = `${isTouchLayout || isMobile ? 900 : 800} ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillText(promptText, w / 2, h / 2);
+      });
+      ctx.drawImage(promptSprite.canvas, PLAYFIELD_W / 2 - promptSprite.w / 2, pillY - 4, promptSprite.w, promptSprite.h);
     }
 
     if (state.mode === 'level_clear') {
+      ctx.globalAlpha = 1;
       const clrPx = canvasFontPx(28, 12);
       const bonusPx = canvasFontPx(14, 9.5);
       const clrText = `LEVEL ${String(state.displayLevelNum).padStart(2, '0')} CLEARED!`;
+      const bonusText = state.levelClearBonusText || '';
       ctx.font = `900 italic ${clrPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const clrW = ctx.measureText(clrText).width;
       ctx.font = `700 ${bonusPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      const bonusW = ctx.measureText(state.levelClearBonusText || '').width;
-      const boxW = canvasScale < 0.65 ? Math.min(PLAYFIELD_W - 36, Math.max(440, Math.ceil(Math.max(clrW, bonusW) + 84))) : 440;
-      const boxH = canvasScale < 0.65 ? Math.max(96, Math.ceil(clrPx + bonusPx + 58)) : 96;
+      const bonusW = ctx.measureText(bonusText).width;
+      const boxW = isMobile ? Math.min(PLAYFIELD_W - 36, Math.max(440, Math.ceil(Math.max(clrW, bonusW) + 84))) : 440;
+      const boxH = isMobile ? Math.max(96, Math.ceil(clrPx + bonusPx + 58)) : 96;
       const boxY = Math.round(278 - boxH / 2);
 
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.86)';
-      ctx.strokeStyle = '#5DE2B8';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - boxW / 2, boxY, boxW, boxH, 16);
-      ctx.fill();
-      ctx.stroke();
+      const clrSprite = getCachedSprite(`clear|${clrText}|${bonusText}|${clrPx}|${bonusPx}|${boxW}x${boxH}`, boxW + 8, boxH + 8, (octx, w) => {
+        octx.fillStyle = 'rgba(20, 14, 28, 0.86)';
+        octx.strokeStyle = '#5DE2B8';
+        octx.lineWidth = 2.4;
+        octx.beginPath();
+        octx.roundRect(4, 4, boxW, boxH, 16);
+        octx.fill();
+        octx.stroke();
 
-      ctx.fillStyle = '#5DE2B8';
-      ctx.font = `900 italic ${clrPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.fillText(clrText, PLAYFIELD_W / 2, boxY + Math.round(boxH * 0.37));
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillStyle = '#5DE2B8';
+        octx.font = `900 italic ${clrPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.fillText(clrText, w / 2, 4 + Math.round(boxH * 0.37));
 
-      ctx.fillStyle = '#F6EFE4';
-      ctx.font = `700 ${bonusPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.fillText(state.levelClearBonusText, PLAYFIELD_W / 2, boxY + Math.round(boxH * 0.74));
+        octx.fillStyle = '#F6EFE4';
+        octx.font = `700 ${bonusPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.fillText(bonusText, w / 2, 4 + Math.round(boxH * 0.74));
+      });
+      ctx.drawImage(clrSprite.canvas, PLAYFIELD_W / 2 - clrSprite.w / 2, boxY - 4, clrSprite.w, clrSprite.h);
     }
 
     if (state.bannerTimer > 0 && state.bannerText) {
@@ -1617,22 +1833,28 @@
       ctx.globalAlpha = a;
       const banPx = canvasFontPx(15, 10);
       ctx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      const pillW = canvasScale < 0.65
+      const pillW = isMobile
         ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(ctx.measureText(state.bannerText).width + banPx * 2.2)))
         : 300;
-      const pillH = canvasScale < 0.65 ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
-      const pillY = canvasScale < 0.65 ? 58 : 52;
+      const pillH = isMobile ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
+      const pillY = pbBannerRect ? pbBannerRect.y : (isMobile ? 58 : 52);
 
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.88)';
-      ctx.strokeStyle = '#5DE2B8';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - pillW / 2, pillY, pillW, pillH, 999);
-      ctx.fill();
-      ctx.stroke();
+      const banSprite = getCachedSprite(`ban|${state.bannerText}|${banPx}|${pillW}x${pillH}`, pillW + 8, pillH + 8, (octx, w, h) => {
+        octx.fillStyle = 'rgba(20, 14, 28, 0.88)';
+        octx.strokeStyle = '#5DE2B8';
+        octx.lineWidth = 2.2;
+        octx.beginPath();
+        octx.roundRect(4, 4, pillW, pillH, 999);
+        octx.fill();
+        octx.stroke();
 
-      ctx.fillStyle = '#5DE2B8';
-      ctx.fillText(state.bannerText, PLAYFIELD_W / 2, pillY + pillH / 2);
+        octx.textAlign = 'center';
+        octx.textBaseline = 'middle';
+        octx.fillStyle = '#5DE2B8';
+        octx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        octx.fillText(state.bannerText, w / 2, h / 2);
+      });
+      ctx.drawImage(banSprite.canvas, PLAYFIELD_W / 2 - banSprite.w / 2, pillY - 4, banSprite.w, banSprite.h);
     }
 
     ctx.restore();

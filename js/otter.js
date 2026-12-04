@@ -45,6 +45,7 @@
       this.keySparks = [];
       this._sparkSpawn = 0;
       this.cheerSparks = [];
+      this._milestoneCache = new Map();
 
       this._loadDefaultAtlas();
     }
@@ -218,7 +219,7 @@
       }
     }
 
-    draw(ctx, cx, paddleTopY) {
+    draw(ctx, cx, paddleTopY, milestoneFontPx) {
       ctx.save();
       const baseY = paddleTopY + 6;
       const isHandsUp = this.state === 'handsUp';
@@ -289,11 +290,46 @@
         ctx.stroke();
       }
 
-      this._drawOverlayEffects(ctx, cx, baseY);
+      this._drawOverlayEffects(ctx, cx, baseY, milestoneFontPx);
       ctx.restore();
     }
 
-    _drawOverlayEffects(ctx, cx, baseY) {
+    _getMilestoneSprite(label, fontPx) {
+      const key = `${label}|${fontPx}`;
+      const cached = this._milestoneCache.get(key);
+      if (cached) return cached;
+      if (this._milestoneCache.size >= 24) {
+        const firstKey = this._milestoneCache.keys().next().value;
+        this._milestoneCache.delete(firstKey);
+      }
+      const off = document.createElement('canvas');
+      const octx = off.getContext('2d');
+      const font = `900 italic ${fontPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const lw = fontPx > 18 ? Math.max(4, Math.round(fontPx * 0.18)) : 4;
+      octx.font = font;
+      const tw = Math.ceil(octx.measureText(label).width);
+      const pad = lw + 10;
+      const w = tw + pad * 2;
+      const h = Math.ceil(fontPx * 1.35) + pad * 2;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      off.width = Math.max(1, Math.ceil(w * dpr));
+      off.height = Math.max(1, Math.ceil(h * dpr));
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      octx.font = font;
+      octx.textAlign = 'center';
+      octx.textBaseline = 'middle';
+      octx.lineWidth = lw;
+      octx.lineJoin = 'round';
+      octx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
+      octx.strokeText(label, w / 2, h / 2);
+      octx.fillStyle = '#5DE2B8';
+      octx.fillText(label, w / 2, h / 2);
+      const entry = { canvas: off, w, h };
+      this._milestoneCache.set(key, entry);
+      return entry;
+    }
+
+    _drawOverlayEffects(ctx, cx, baseY, milestoneFontPx) {
       for (let i = 0; i < this.keySparks.length; i++) {
         const p = this.keySparks[i];
         const a = Math.max(0, p.life / p.maxLife);
@@ -321,16 +357,12 @@
             : 1.75;
         const progress = Math.min(1, this.clipElapsed / cheerDur);
         const alpha = progress < 0.12 ? progress / 0.12 : progress > 0.82 ? (1 - progress) / 0.18 : 1;
-        const floatY = baseY - 108 - progress * 22;
+        const fontPx = milestoneFontPx || 18;
+        const sprite = this._getMilestoneSprite(this.handsUpLabel, fontPx);
+        const floatY = baseY - (fontPx > 18 ? 112 + Math.round((fontPx - 18) * 0.35) : 108) - progress * 22;
+        const clampedX = Math.max(sprite.w / 2 + 10, Math.min(1200 - sprite.w / 2 - 10, cx));
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.font = '900 italic 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
-        ctx.strokeText(this.handsUpLabel, cx, floatY);
-        ctx.fillStyle = '#5DE2B8';
-        ctx.fillText(this.handsUpLabel, cx, floatY);
+        ctx.drawImage(sprite.canvas, clampedX - sprite.w / 2, floatY - sprite.h / 2, sprite.w, sprite.h);
       }
 
       ctx.globalAlpha = 1;
