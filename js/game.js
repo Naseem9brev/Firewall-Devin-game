@@ -1234,6 +1234,7 @@
       if (pbBannerRect) chipObstacles.push(pbBannerRect);
       if (launchPromptRect) chipObstacles.push(launchPromptRect);
     }
+    const chipMaxY = Math.min(netMaxY, state.paddle.y - state.paddle.height / 2);
     const placedChips = mobileLayout ? [] : null;
     if (state.mode !== 'level_clear') {
       const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
@@ -1244,7 +1245,7 @@
           dropOrder[i],
           chipObstacles,
           openMinY,
-          netMaxY,
+          chipMaxY,
           chipAlpha,
           launchPromptRect
         );
@@ -1598,10 +1599,12 @@
     const loY = minY + h / 2;
     const hiY = maxY - h / 2;
     if (loY > hiY) return null;
+    // Never draw lower than the chip itself (once below bricks) or below maxY (top of paddle)
+    const effectiveHiY = Math.min(hiY, Math.max(loY, cy));
     const effectiveLoY = Math.max(loY, cy - (typeof maxLift === 'number' ? maxLift : 150));
-    if (effectiveLoY > hiY) return null;
+    if (effectiveLoY > effectiveHiY) return null;
     const anchorX = clamp(cx, minX, maxX);
-    const baseY = clamp(cy, effectiveLoY, hiY);
+    const baseY = clamp(cy, effectiveLoY, effectiveHiY);
 
     const fits = (x, y) => {
       const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
@@ -1613,12 +1616,11 @@
 
     if (fits(anchorX, baseY)) return { x: anchorX, y: baseY };
 
-    // Keep each label strictly inside [effectiveLoY, hiY] (<= 150u above chip, never over bricks) and <= 1 chip width sideways
+    // Keep each label strictly inside [effectiveLoY, effectiveHiY] (<= 150u above chip, never below chip or paddle top, never over bricks) and <= 1 chip width sideways
     const stepY = Math.max(8, Math.round(h * 0.2));
     const sideSpan = typeof maxSideways === 'number' ? maxSideways : w;
     const dxFracs = [0, -0.35, 0.35, -0.68, 0.68, -0.98, 0.98];
     const maxUpSteps = Math.ceil((baseY - effectiveLoY) / stepY) + 1;
-    const maxDownSteps = Math.ceil((hiY - baseY) / stepY) + 1;
 
     for (let k = 0; k < dxFracs.length; k++) {
       const tx = clamp(anchorX + Math.round(dxFracs[k] * sideSpan), minX, maxX);
@@ -1626,11 +1628,6 @@
         const ty = Math.max(effectiveLoY, baseY - u * stepY);
         if (fits(tx, ty)) return { x: tx, y: ty };
         if (ty <= effectiveLoY) break;
-      }
-      for (let dn = 1; dn <= maxDownSteps; dn++) {
-        const ty = Math.min(hiY, baseY + dn * stepY);
-        if (fits(tx, ty)) return { x: tx, y: ty };
-        if (ty >= hiY) break;
       }
     }
 
@@ -1653,7 +1650,7 @@
       const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
       let pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, fullPillW);
       if (!pos) {
-        // Open band is full for the full label: show the compact short tag (AP, CR, RF, CH, HF, PA, GPU, ML) inside the open band
+        // Open band is full for the full label: show the compact short tag (AP, CR, RF, CH, HF, PA, GPU, ML) on the chip itself (never below chip or paddle top, never over bricks)
         sprite = getDropChipSprite(d, chipPx, isMobile, true);
         pillW = sprite.pillW;
         pillH = sprite.pillH;
@@ -1661,10 +1658,11 @@
         if (!pos) {
           const loY = minY + pillH / 2;
           const hiY = Math.max(loY, maxY - pillH / 2);
-          const effLoY = Math.min(hiY, Math.max(loY, d.y - 150));
+          const effHiY = Math.min(hiY, Math.max(loY, d.y));
+          const effLoY = Math.min(effHiY, Math.max(loY, d.y - 150));
           pos = {
             x: clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12),
-            y: clamp(d.y, effLoY, hiY)
+            y: clamp(d.y, effLoY, effHiY)
           };
         }
       }
