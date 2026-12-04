@@ -1506,9 +1506,17 @@
   }
 
   window.addEventListener('keydown', (e) => {
-    // Let initials input receive normal typing on game over
-    if (document.activeElement === inputInitials) {
-      if (e.key === 'Escape') inputInitials.blur();
+    const active = document.activeElement;
+    const activeTag = active && active.tagName;
+
+    // Let form inputs receive normal typing and Enter-to-submit
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+      if (e.key === 'Escape') active.blur();
+      return;
+    }
+
+    // Let focused buttons/links handle Space and Enter natively without serving or restarting
+    if ((e.key === ' ' || e.key === 'Enter') && active && active.closest && active.closest('button, a[href]')) {
       return;
     }
 
@@ -1609,15 +1617,17 @@
   window.addEventListener('resize', resizeCanvasBacking);
 
   // Header & Overlay Buttons
-  btnMute.addEventListener('click', () => {
+  btnMute.addEventListener('click', (e) => {
     Sound.unlock();
     Sound.toggleMute();
     updateMuteUi();
+    if (e.detail > 0) btnMute.blur();
   });
 
-  btnPause.addEventListener('click', () => {
+  btnPause.addEventListener('click', (e) => {
     Sound.unlock();
     togglePause();
+    if (e.detail > 0) btnPause.blur();
   });
 
   btnResume.addEventListener('click', () => {
