@@ -184,6 +184,18 @@
     startNewRun();
   }
 
+  let canvasScale = 1;
+
+  function updateCanvasScale() {
+    const cssW = canvas.clientWidth || PLAYFIELD_W;
+    canvasScale = Math.max(0.22, cssW / PLAYFIELD_W);
+  }
+
+  function canvasFontPx(desktopPx, minCssPx) {
+    if (canvasScale >= 0.65) return desktopPx;
+    return Math.max(desktopPx, Math.ceil(minCssPx / canvasScale));
+  }
+
   function resizeCanvasBacking() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(PLAYFIELD_W * dpr);
@@ -193,6 +205,7 @@
       canvas.height = targetH;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    updateCanvasScale();
   }
 
   function getCurrentLevelData() {
@@ -448,13 +461,15 @@
     // Keep power-up popups clear above the otter sprite and its +10K! celebration text,
     // and stagger vertically if another popup is already nearby so headings never overlap.
     const x = clamp(state.paddle.x, 150, PLAYFIELD_W - 150);
+    const stepY = canvasScale < 0.65 ? Math.max(44, Math.round(canvasFontPx(17, 10) * 2.15)) : 44;
+    const horizBand = canvasScale < 0.65 ? 360 : 210;
     let y = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
     for (let guard = 0; guard < 8; guard++) {
       const collides = state.popups.some(
-        (pop) => pop.title && Math.abs(pop.x - x) < 210 && Math.abs(pop.y - y) < 42
+        (pop) => pop.title && Math.abs(pop.x - x) < horizBand && Math.abs(pop.y - y) < stepY - 2
       );
       if (!collides) break;
-      y = Math.max(64, y - 44);
+      y = Math.max(72, y - stepY);
     }
     state.popups.push({
       x,
@@ -1048,10 +1063,11 @@
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(166, 155, 255, 0.85)';
-      ctx.font = '800 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const netPx = canvasFontPx(10, 9);
+      ctx.fillStyle = 'rgba(166, 155, 255, 0.9)';
+      ctx.font = `800 ${netPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText('CODE REVIEW SAFETY NET', PLAYFIELD_W / 2, netY - 7);
+      ctx.fillText('CODE REVIEW SAFETY NET', PLAYFIELD_W / 2, netY - Math.max(7, Math.round(netPx * 0.55)));
       ctx.restore();
     }
 
@@ -1089,31 +1105,35 @@
 
   function drawPlayfieldChrome() {
     ctx.save();
-    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.letterSpacing = '1.5px';
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.72)';
+    const legendPx = canvasFontPx(11, 9);
+    const legendY = canvasScale < 0.65 ? Math.max(26, Math.round(legendPx * 0.72 + 4)) : 26;
+    const sq = canvasScale < 0.65 ? Math.max(9, Math.round(legendPx * 0.58)) : 9;
+    const gap = canvasScale < 0.65 ? Math.max(12, Math.round(legendPx * 0.45)) : 9;
+    ctx.font = `700 ${legendPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.letterSpacing = canvasScale < 0.65 ? '0.4px' : '1.5px';
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('THE FIREWALL', 26, 26);
+    ctx.fillText('THE FIREWALL', 24, legendY);
 
     // Legend top right (measured so squares never overlap text)
     ctx.textAlign = 'right';
     const legacyLabel = 'LEGACY FIREWALLS';
     const bugLabel = 'BUG BRICKS';
-    const rightX = PLAYFIELD_W - 26;
+    const rightX = PLAYFIELD_W - 24;
     const legacyW = ctx.measureText(legacyLabel).width;
     const bugW = ctx.measureText(bugLabel).width;
 
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
-    ctx.fillText(legacyLabel, rightX, 26);
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.82)';
+    ctx.fillText(legacyLabel, rightX, legendY);
     ctx.fillStyle = '#878A9E';
-    ctx.fillRect(rightX - legacyW - 18, 21.5, 9, 9);
+    ctx.fillRect(rightX - legacyW - gap - sq, legendY - sq / 2, sq, sq);
 
-    const bugRightX = rightX - legacyW - 36;
-    ctx.fillStyle = 'rgba(200, 188, 220, 0.78)';
-    ctx.fillText(bugLabel, bugRightX, 26);
+    const bugRightX = rightX - legacyW - gap * 2 - sq - 10;
+    ctx.fillStyle = 'rgba(200, 188, 220, 0.82)';
+    ctx.fillText(bugLabel, bugRightX, legendY);
     ctx.fillStyle = '#F7A85C';
-    ctx.fillRect(bugRightX - bugW - 18, 21.5, 9, 9);
+    ctx.fillRect(bugRightX - bugW - gap - sq, legendY - sq / 2, sq, sq);
     ctx.restore();
   }
 
@@ -1173,11 +1193,12 @@
 
     if (b.kind === 'legacy') {
       // LEGACY label
+      const legPx = Math.min(20, canvasFontPx(11, 8));
       ctx.fillStyle = b.textColor || '#DDE1EE';
-      ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.font = `800 ${legPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText('LEGACY', b.x + 14, cy + 0.5);
+      ctx.fillText('LEGACY', b.x + 12, cy + 0.5);
 
       // Progressive crack lines based on damage taken (3 -> 2 -> 1)
       const damage = b.maxHits - b.hits;
@@ -1245,25 +1266,34 @@
 
   function drawDropChip(d) {
     ctx.save();
-    const x = d.x - d.w / 2;
-    const y = d.y - d.h / 2;
+    const chipPx = canvasFontPx(10, 9);
+    ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    let pillW = d.w;
+    let pillH = d.h;
+    if (canvasScale < 0.65) {
+      const textW = ctx.measureText(d.label).width;
+      pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 1.1)));
+      pillH = Math.max(d.h, Math.ceil(chipPx * 1.6));
+    }
+    const drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
+    const x = drawX - pillW / 2;
+    const y = d.y - pillH / 2;
 
-    ctx.fillStyle = 'rgba(24, 17, 36, 0.92)';
+    ctx.fillStyle = 'rgba(24, 17, 36, 0.94)';
     ctx.strokeStyle = d.color;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = canvasScale < 0.65 ? 2.4 : 1.8;
     ctx.shadowColor = d.color;
     ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.roundRect(x, y, d.w, d.h, 8);
+    ctx.roundRect(x, y, pillW, pillH, 10);
     ctx.fill();
     ctx.stroke();
 
     ctx.shadowBlur = 0;
     ctx.fillStyle = d.color;
-    ctx.font = '800 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(d.label, d.x, d.y + 0.5);
+    ctx.fillText(d.label, drawX, d.y + 0.5);
     ctx.restore();
   }
 
@@ -1363,25 +1393,43 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const titlePx = pop.big ? canvasFontPx(24, 11.5) : canvasFontPx(17, 10);
+    const subPx = canvasFontPx(14, 9);
+    const titleFont = pop.big
+      ? `900 italic ${titlePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+      : `800 italic ${titlePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    const subFont = `800 ${subPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+    let maxW = 0;
     if (pop.title) {
-      ctx.font = pop.big
-        ? '900 italic 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
-        : '800 italic 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(20, 14, 28, 0.9)';
-      ctx.strokeText(pop.title, pop.x, pop.y);
+      ctx.font = titleFont;
+      maxW = Math.max(maxW, ctx.measureText(pop.title).width);
+    }
+    if (pop.pointsText) {
+      ctx.font = subFont;
+      maxW = Math.max(maxW, ctx.measureText(pop.pointsText).width);
+    }
+    const drawX = clamp(pop.x, maxW / 2 + 18, PLAYFIELD_W - maxW / 2 - 18);
+
+    if (pop.title) {
+      ctx.font = titleFont;
+      ctx.lineWidth = canvasScale < 0.65 ? Math.max(4, Math.round(titlePx * 0.16)) : 4;
+      ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
+      ctx.strokeText(pop.title, drawX, pop.y);
       ctx.fillStyle = pop.color || '#FFD166';
-      ctx.fillText(pop.title, pop.x, pop.y);
+      ctx.fillText(pop.title, drawX, pop.y);
     }
 
     if (pop.pointsText) {
-      const yOff = pop.title ? 20 : 0;
-      ctx.font = '800 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(20, 14, 28, 0.9)';
-      ctx.strokeText(pop.pointsText, pop.x, pop.y + yOff);
+      const yOff = pop.title
+        ? (canvasScale < 0.65 ? Math.round(titlePx * 0.68 + subPx * 0.58) : 20)
+        : 0;
+      ctx.font = subFont;
+      ctx.lineWidth = canvasScale < 0.65 ? Math.max(3, Math.round(subPx * 0.16)) : 3;
+      ctx.strokeStyle = 'rgba(20, 14, 28, 0.92)';
+      ctx.strokeText(pop.pointsText, drawX, pop.y + yOff);
       ctx.fillStyle = '#F6EFE4';
-      ctx.fillText(pop.pointsText, pop.x, pop.y + yOff);
+      ctx.fillText(pop.pointsText, drawX, pop.y + yOff);
     }
 
     ctx.restore();
@@ -1396,60 +1444,86 @@
       const isTouchLayout = window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
       const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.005);
       ctx.globalAlpha = pulse;
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.78)';
-      ctx.strokeStyle = 'rgba(142, 244, 255, 0.55)';
-      ctx.lineWidth = isTouchLayout ? 2 : 1.5;
 
-      const pillW = isTouchLayout ? 520 : 380;
-      const pillH = isTouchLayout ? 42 : 34;
-      const pillY = isTouchLayout ? 544 : 548;
+      const promptText = isTouchLayout
+        ? 'TAP TO LAUNCH · DRAG TO STEER'
+        : 'PRESS SPACE OR CLICK TO LAUNCH';
+      const promptPx = canvasScale < 0.65
+        ? canvasFontPx(20, 10.5)
+        : (isTouchLayout ? 20 : 13);
+      ctx.font = `${isTouchLayout || canvasScale < 0.65 ? 900 : 800} ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+
+      let pillW = isTouchLayout ? 520 : 380;
+      let pillH = isTouchLayout ? 42 : 34;
+      let pillY = isTouchLayout ? 544 : 548;
+      if (canvasScale < 0.65) {
+        pillW = Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(ctx.measureText(promptText).width + promptPx * 1.4)));
+        pillH = Math.max(44, Math.ceil(promptPx * 1.55));
+        pillY = Math.min(PLAYFIELD_H - pillH - 6, 536);
+      }
+
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.82)';
+      ctx.strokeStyle = 'rgba(142, 244, 255, 0.6)';
+      ctx.lineWidth = isTouchLayout || canvasScale < 0.65 ? 2.4 : 1.5;
       ctx.beginPath();
       ctx.roundRect(PLAYFIELD_W / 2 - pillW / 2, pillY, pillW, pillH, 999);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#F6EFE4';
-      ctx.font = isTouchLayout
-        ? '900 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
-        : '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      const promptText = isTouchLayout
-        ? 'TAP TO LAUNCH · DRAG TO STEER'
-        : 'PRESS SPACE OR CLICK TO LAUNCH';
       ctx.fillText(promptText, PLAYFIELD_W / 2, pillY + pillH / 2);
     }
 
     if (state.mode === 'level_clear') {
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.8)';
+      const clrPx = canvasFontPx(28, 12);
+      const bonusPx = canvasFontPx(14, 9.5);
+      const clrText = `LEVEL ${String(state.displayLevelNum).padStart(2, '0')} CLEARED!`;
+      ctx.font = `900 italic ${clrPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const clrW = ctx.measureText(clrText).width;
+      ctx.font = `700 ${bonusPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const bonusW = ctx.measureText(state.levelClearBonusText || '').width;
+      const boxW = canvasScale < 0.65 ? Math.min(PLAYFIELD_W - 36, Math.max(440, Math.ceil(Math.max(clrW, bonusW) + 84))) : 440;
+      const boxH = canvasScale < 0.65 ? Math.max(96, Math.ceil(clrPx + bonusPx + 58)) : 96;
+      const boxY = Math.round(278 - boxH / 2);
+
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.86)';
       ctx.strokeStyle = '#5DE2B8';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - 220, 230, 440, 96, 16);
+      ctx.roundRect(PLAYFIELD_W / 2 - boxW / 2, boxY, boxW, boxH, 16);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#5DE2B8';
-      ctx.font = '900 italic 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText(`LEVEL ${String(state.displayLevelNum).padStart(2, '0')} CLEARED!`, PLAYFIELD_W / 2, 265);
+      ctx.font = `900 italic ${clrPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillText(clrText, PLAYFIELD_W / 2, boxY + Math.round(boxH * 0.37));
 
       ctx.fillStyle = '#F6EFE4';
-      ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText(state.levelClearBonusText, PLAYFIELD_W / 2, 300);
+      ctx.font = `700 ${bonusPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillText(state.levelClearBonusText, PLAYFIELD_W / 2, boxY + Math.round(boxH * 0.74));
     }
 
     if (state.bannerTimer > 0 && state.bannerText) {
       const a = Math.min(1, state.bannerTimer * 1.4);
       ctx.globalAlpha = a;
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.85)';
+      const banPx = canvasFontPx(15, 10);
+      ctx.font = `900 italic ${banPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const pillW = canvasScale < 0.65
+        ? Math.min(PLAYFIELD_W - 36, Math.max(300, Math.ceil(ctx.measureText(state.bannerText).width + banPx * 2.2)))
+        : 300;
+      const pillH = canvasScale < 0.65 ? Math.max(38, Math.ceil(banPx * 1.75)) : 38;
+      const pillY = canvasScale < 0.65 ? 58 : 52;
+
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.88)';
       ctx.strokeStyle = '#5DE2B8';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - 150, 52, 300, 38, 999);
+      ctx.roundRect(PLAYFIELD_W / 2 - pillW / 2, pillY, pillW, pillH, 999);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#5DE2B8';
-      ctx.font = '900 italic 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText(state.bannerText, PLAYFIELD_W / 2, 71);
+      ctx.fillText(state.bannerText, PLAYFIELD_W / 2, pillY + pillH / 2);
     }
 
     ctx.restore();
