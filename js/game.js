@@ -1237,9 +1237,11 @@
     const placedChips = mobileLayout ? [] : null;
     if (state.mode !== 'level_clear') {
       const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
-      for (let i = 0; i < state.drops.length; i++) {
+      // Place lowest (closest-to-paddle) chips first so crowding stacks higher/older chips upward
+      const dropOrder = state.drops.slice().sort((a, b) => b.y - a.y);
+      for (let i = 0; i < dropOrder.length; i++) {
         const chipRect = drawDropChip(
-          state.drops[i],
+          dropOrder[i],
           chipObstacles,
           openMinY,
           netMaxY,
@@ -1545,7 +1547,7 @@
     if (isMobile) {
       const textW = ctx.measureText(d.label).width;
       pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
-      pillH = Math.max(d.h, Math.ceil(chipPx * 1.52));
+      pillH = Math.max(d.h, Math.ceil(chipPx * 1.34));
     }
     ctx.restore();
     const pad = 14;
@@ -1573,6 +1575,57 @@
     return entry;
   }
 
+  function resolveDropChipRect(cx, cy, w, h, obstacles, minY, maxY) {
+    const padX = 12;
+    const minX = w / 2 + padX;
+    const maxX = PLAYFIELD_W - w / 2 - padX;
+    const loY = minY + h / 2;
+    const hiY = maxY - h / 2;
+    const anchorX = clamp(cx, minX, maxX);
+    if (loY > hiY) return { x: anchorX, y: loY, crowded: true };
+    const baseY = clamp(cy, loY, hiY);
+
+    const fits = (x, y) => {
+      const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
+      for (let i = 0; i < obstacles.length; i++) {
+        if (rectsOverlap(r, obstacles[i])) return false;
+      }
+      return true;
+    };
+
+    if (fits(anchorX, baseY)) return { x: anchorX, y: baseY, crowded: false };
+
+    // Keep each label tethered to its chip (never more than 1 chip width sideways); stack upward first
+    const stepY = Math.max(8, Math.round(h * 0.2));
+    const dxFracs = [0, -0.35, 0.35, -0.68, 0.68, -0.98, 0.98];
+    const maxUpSteps = Math.ceil((baseY - loY) / stepY) + 1;
+    const maxDownSteps = Math.ceil((hiY - baseY) / stepY) + 1;
+
+    for (let k = 0; k < dxFracs.length; k++) {
+      const tx = clamp(anchorX + Math.round(dxFracs[k] * w), minX, maxX);
+      // 1) Stack upward directly above the chip first
+      for (let u = 0; u <= maxUpSteps; u++) {
+        const ty = Math.max(loY, baseY - u * stepY);
+        if (fits(tx, ty)) return { x: tx, y: ty, crowded: false };
+        if (ty <= loY) break;
+      }
+      // 2) Only if upward is full, try slightly below within the open band
+      for (let dn = 1; dn <= maxDownSteps; dn++) {
+        const ty = Math.min(hiY, baseY + dn * stepY);
+        if (fits(tx, ty)) return { x: tx, y: ty, crowded: false };
+        if (ty >= hiY) break;
+      }
+    }
+
+    // Still crowded (e.g. Level 3 low bricks): stack cleanly upward above the column and fade instead of overlapping or spreading
+    const stackTopY = Math.max(58 + h / 2, loY - h - 4);
+    for (let u = 1; u <= 6; u++) {
+      const ty = Math.max(58 + h / 2, loY - u * (h + 4));
+      if (fits(anchorX, ty)) return { x: anchorX, y: ty, crowded: true };
+    }
+    return { x: anchorX, y: stackTopY, crowded: true };
+  }
+
   function drawDropChip(d, chipObstacles, openMinY, maxChipY, alpha, hideBehindRect) {
     const isMobile = canvasScale < 0.65;
     const chipPx = canvasFontPx(10, 9);
@@ -1582,22 +1635,23 @@
 
     let drawX = clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12);
     let drawY = d.y;
+    let drawAlpha = typeof alpha === 'number' ? alpha : 1;
     if (chipObstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
       const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
-      const pos = resolveRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, chipObstacles, minY, maxY, false);
-      if (!pos) {
-        return null;
-      }
+      const pos = resolveDropChipRect(drawX, Math.max(drawY, minY + pillH / 2), pillW, pillH, chipObstacles, minY, maxY);
       drawX = pos.x;
       drawY = pos.y;
+      if (pos.crowded) {
+        drawAlpha = Math.min(drawAlpha, 0.42);
+      }
     }
 
     const chipRect = {
-      x1: drawX - pillW / 2 - 6,
-      y1: drawY - pillH / 2 - 6,
-      x2: drawX + pillW / 2 + 6,
-      y2: drawY + pillH / 2 + 6
+      x1: drawX - pillW / 2 - 2,
+      y1: drawY - pillH / 2 - 2,
+      x2: drawX + pillW / 2 + 2,
+      y2: drawY + pillH / 2 + 2
     };
     if (hideBehindRect && rectsOverlap(chipRect, hideBehindRect)) {
       return null;
@@ -1607,8 +1661,8 @@
     }
 
     ctx.save();
-    if (typeof alpha === 'number' && alpha < 1) {
-      ctx.globalAlpha = alpha;
+    if (drawAlpha < 1) {
+      ctx.globalAlpha = drawAlpha;
     }
     ctx.drawImage(sprite.canvas, drawX - sprite.w / 2, drawY - sprite.h / 2, sprite.w, sprite.h);
     ctx.restore();
