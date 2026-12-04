@@ -418,6 +418,8 @@
 
   function applyDrop(drop) {
     Sound.playPowerup(drop.id);
+    // Keep power-up popups clear above the otter sprite and its +10K! celebration text
+    const popupY = otter.state === 'handsUp' ? state.paddle.y - 160 : state.paddle.y - 134;
 
     if (drop.id === 'parallel_agents') {
       const existing = state.sparks.slice();
@@ -448,7 +450,7 @@
       spawnBurst(drop.x, drop.y, '#59D99B', 14);
       state.popups.push({
         x: state.paddle.x,
-        y: state.paddle.y - 54,
+        y: popupY,
         vy: -40,
         life: 0.9,
         maxLife: 0.9,
@@ -466,7 +468,7 @@
       spawnBurst(drop.x, drop.y, '#FF9A3D', 18);
       state.popups.push({
         x: state.paddle.x,
-        y: state.paddle.y - 54,
+        y: popupY,
         vy: -40,
         life: 0.9,
         maxLife: 0.9,
@@ -479,7 +481,7 @@
         state.lives += 1;
         state.popups.push({
           x: state.paddle.x,
-          y: state.paddle.y - 54,
+          y: popupY,
           vy: -40,
           life: 0.9,
           maxLife: 0.9,
@@ -488,7 +490,7 @@
           big: false
         });
       } else {
-        addScore(500, state.paddle.x, state.paddle.y - 54, false);
+        addScore(500, state.paddle.x, popupY, false);
       }
       spawnBurst(drop.x, drop.y, '#9BE8DC', 14);
     } else if (drop.id === 'memory_leak') {
@@ -500,7 +502,7 @@
       spawnBurst(drop.x, drop.y, '#FF7A93', 14);
       state.popups.push({
         x: state.paddle.x,
-        y: state.paddle.y - 54,
+        y: popupY,
         vy: -40,
         life: 0.9,
         maxLife: 0.9,
