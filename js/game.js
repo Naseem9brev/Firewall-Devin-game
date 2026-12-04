@@ -1470,13 +1470,15 @@
       const r = visible[i];
       const rank = rows.indexOf(r) + 1;
       const rankStr = String(rank).padStart(2, '0');
+      const safeInitials = String(r.initials || r.name || 'OT').slice(0, 2);
+      const safeName = String(r.name || 'OTTER');
       const avatarHtml = r.isYou
         ? '<img src="assets/otter-ref.png" alt="" />'
-        : `<span>${escapeHtml((r.initials || r.name || 'OT').slice(0, 2))}</span>`;
+        : `<span>${escapeHtml(safeInitials)}</span>`;
       html += `<li class="lb-row ${r.isYou ? 'lb-you' : ''}">
         <span class="lb-rank">${rankStr}</span>
         <span class="lb-avatar">${avatarHtml}</span>
-        <span class="lb-name">${escapeHtml(r.name)}</span>
+        <span class="lb-name">${escapeHtml(safeName)}</span>
         <span class="lb-score">${formatNum(r.score)}</span>
       </li>`;
     }
