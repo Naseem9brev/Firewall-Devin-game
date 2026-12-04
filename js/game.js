@@ -1280,19 +1280,29 @@
     ctx.textBaseline = 'middle';
 
     if (state.mode === 'ready') {
-      const pulse = 0.75 + 0.25 * Math.sin(performance.now() * 0.005);
+      const isTouchLayout = window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.005);
       ctx.globalAlpha = pulse;
-      ctx.fillStyle = 'rgba(20, 14, 28, 0.72)';
-      ctx.strokeStyle = 'rgba(142, 244, 255, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = 'rgba(20, 14, 28, 0.78)';
+      ctx.strokeStyle = 'rgba(142, 244, 255, 0.55)';
+      ctx.lineWidth = isTouchLayout ? 2 : 1.5;
+
+      const pillW = isTouchLayout ? 520 : 380;
+      const pillH = isTouchLayout ? 42 : 34;
+      const pillY = isTouchLayout ? 544 : 548;
       ctx.beginPath();
-      ctx.roundRect(PLAYFIELD_W / 2 - 190, 548, 380, 34, 999);
+      ctx.roundRect(PLAYFIELD_W / 2 - pillW / 2, pillY, pillW, pillH, 999);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#F6EFE4';
-      ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillText('PRESS SPACE OR CLICK / TAP TO LAUNCH', PLAYFIELD_W / 2, 565);
+      ctx.font = isTouchLayout
+        ? '900 20px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+        : '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const promptText = isTouchLayout
+        ? 'TAP TO LAUNCH · DRAG TO STEER'
+        : 'PRESS SPACE OR CLICK TO LAUNCH';
+      ctx.fillText(promptText, PLAYFIELD_W / 2, pillY + pillH / 2);
     }
 
     if (state.mode === 'level_clear') {
@@ -1481,13 +1491,14 @@
   const ICON_PLAY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
 
   function togglePause(forcePause) {
-    if (state.mode === 'playing' || (forcePause && state.mode === 'playing')) {
+    if (state.mode === 'playing' || state.mode === 'ready') {
+      state.pausedFromMode = state.mode;
       state.mode = 'paused';
       overlayPause.classList.remove('hidden');
       elPauseIcon.innerHTML = ICON_PLAY;
       updateStatusPill();
     } else if (state.mode === 'paused' && !forcePause) {
-      state.mode = 'playing';
+      state.mode = state.pausedFromMode || 'playing';
       overlayPause.classList.add('hidden');
       elPauseIcon.innerHTML = ICON_PAUSE;
       updateStatusPill();
@@ -1559,21 +1570,37 @@
     pointerTargetX = clientXToPlayfieldX(e.clientX);
   });
 
-  canvas.addEventListener('mousedown', () => {
+  function snapPaddleToPlayfieldX(targetX) {
+    const halfW = state.paddle.width / 2;
+    const minX = 18 + halfW;
+    const maxX = PLAYFIELD_W - 18 - halfW;
+    state.paddle.x = Math.max(minX, Math.min(maxX, targetX));
+    pointerActive = true;
+    pointerTargetX = state.paddle.x;
+    for (let i = 0; i < state.sparks.length; i++) {
+      const s = state.sparks[i];
+      if (s.attached) {
+        s.x = state.paddle.x;
+      }
+    }
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
     Sound.unlock();
     if (state.mode === 'ready') {
+      snapPaddleToPlayfieldX(clientXToPlayfieldX(e.clientX));
       launchAttachedSparks();
     }
   });
 
-  // Mobile touch: drag anywhere on lower half (or canvas) moves paddle directly with zero offset jump; tap launches
+  // Mobile touch: drag anywhere on playfield or lower half steers without scrolling the page; tap launches
   window.addEventListener('touchstart', (e) => {
     if (!e.touches.length) return;
+    if (state.mode !== 'playing' && state.mode !== 'ready') return;
     const t = e.touches[0];
-    const targetTag = e.target && e.target.tagName;
-    if (targetTag === 'BUTTON' || targetTag === 'INPUT') return;
+    if (e.target && e.target.closest && e.target.closest('button, input, a, .overlay')) return;
 
-    const inCanvas = e.target === canvas || stageWrap.contains(e.target);
+    const inCanvas = e.target === canvas || stageWrap.contains(e.target) || (e.target && e.target.id === 'touch-hint-bar');
     const inLowerHalf = t.clientY >= window.innerHeight * 0.45;
     if (!inCanvas && !inLowerHalf) return;
 
@@ -1587,16 +1614,18 @@
 
   window.addEventListener('touchmove', (e) => {
     if (!touchDragging || !e.touches.length) return;
+    e.preventDefault();
     touchMoved = true;
     pointerActive = true;
     pointerTargetX = clientXToPlayfieldX(e.touches[0].clientX);
-  }, { passive: true });
+  }, { passive: false });
 
   window.addEventListener('touchend', () => {
     if (!touchDragging) return;
     touchDragging = false;
     const elapsed = performance.now() - touchStartTime;
     if (!touchMoved && elapsed < 300 && state.mode === 'ready') {
+      snapPaddleToPlayfieldX(pointerTargetX);
       launchAttachedSparks();
     }
   }, { passive: true });
