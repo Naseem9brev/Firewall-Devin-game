@@ -1449,12 +1449,17 @@
     }
     rows.sort((a, b) => b.score - a.score);
 
-    // Show top 6 (or up to 10 if YOU is ranked 7..10, always keep YOU visible!)
-    const youIdx = rows.findIndex((r) => r.isYou);
-    let visible = rows.slice(0, 6);
-    if (youIdx >= 6) {
-      visible = rows.slice(0, 5).concat([rows[youIdx]]);
+    // Show top 6, and always keep saved player entries and live YOU row visible even after reload
+    const visibleSet = new Set();
+    for (let i = 0; i < Math.min(6, rows.length); i++) {
+      visibleSet.add(i);
     }
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].isYou || (!rows[i].seed && i < 10)) {
+        visibleSet.add(i);
+      }
+    }
+    const visible = Array.from(visibleSet).sort((a, b) => a - b).map((idx) => rows[idx]);
 
     let html = '';
     for (let i = 0; i < visible.length; i++) {
