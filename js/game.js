@@ -2559,6 +2559,19 @@
     startNewRun();
   });
 
+  inputInitials.addEventListener('keydown', (e) => {
+    if (e.key === ' ') {
+      e.preventDefault();
+    }
+  });
+
+  inputInitials.addEventListener('input', () => {
+    const cleaned = inputInitials.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3);
+    if (inputInitials.value !== cleaned) {
+      inputInitials.value = cleaned;
+    }
+  });
+
   formInitials.addEventListener('submit', (e) => {
     e.preventDefault();
     if (state.savedInitialsThisGameOver) return;
