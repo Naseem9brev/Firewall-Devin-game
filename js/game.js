@@ -1640,37 +1640,38 @@
 
   function getDropChipSprite(d, chipPx, isMobile, compact) {
     const label = compact ? (DROP_SHORT_TAGS[d.id] || d.label.slice(0, 3).toUpperCase()) : d.label;
-    const key = `chip|${d.id}|${label}|${d.color}|${chipPx}|${isMobile ? 1 : 0}|${compact ? 1 : 0}`;
+    const drawPx = compact ? Math.max(12, Math.round(chipPx * 0.78)) : chipPx;
+    const key = `chip|${d.id}|${label}|${d.color}|${drawPx}|${isMobile ? 1 : 0}|${compact ? 1 : 0}`;
     const cached = textSpriteCache.get(key);
     if (cached) return cached;
     ctx.save();
-    ctx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.font = `800 ${drawPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     let pillW = d.w;
     let pillH = d.h;
     if (compact) {
       const textW = ctx.measureText(label).width;
-      pillW = Math.max(Math.ceil(textW + chipPx * 0.34), Math.ceil(chipPx * 1.45));
-      pillH = Math.max(22, Math.ceil(chipPx * 1.04));
+      pillW = Math.max(Math.ceil(textW + drawPx * 0.34), Math.ceil(drawPx * 1.45));
+      pillH = Math.max(20, Math.ceil(drawPx * 1.05));
     } else if (isMobile) {
       const textW = ctx.measureText(label).width;
-      pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
-      pillH = Math.max(d.h, Math.ceil(chipPx * 1.34));
+      pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + drawPx * 0.85)));
+      pillH = Math.max(d.h, Math.ceil(drawPx * 1.34));
     }
     ctx.restore();
-    const pad = compact ? 8 : 10;
+    const pad = compact ? 6 : 10;
     const entry = getCachedSprite(key, pillW + pad * 2, pillH + pad * 2, (octx, w, h) => {
       octx.fillStyle = 'rgba(24, 17, 36, 0.94)';
       octx.strokeStyle = d.color;
-      octx.lineWidth = isMobile ? 2.4 : 1.8;
+      octx.lineWidth = isMobile ? (compact ? 2 : 2.4) : 1.8;
       octx.shadowColor = d.color;
-      octx.shadowBlur = compact ? 6 : 8;
+      octx.shadowBlur = compact ? 5 : 8;
       octx.beginPath();
-      octx.roundRect(pad, pad, pillW, pillH, 10);
+      octx.roundRect(pad, pad, pillW, pillH, compact ? 8 : 10);
       octx.fill();
       octx.stroke();
 
       octx.shadowBlur = 0;
-      octx.font = `800 ${chipPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      octx.font = `800 ${drawPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       octx.fillStyle = d.color;
       octx.textAlign = 'center';
       octx.textBaseline = 'middle';
@@ -1758,11 +1759,12 @@
       };
 
       let pos = null;
-      // Fast path (once-per-spawn / cached packing): reuse the drop's previous horizontal offset if still obstacle-free and within tether
+      // Fast path (once-per-spawn / cached packing): reuse the drop's previous (dx, lift) if still obstacle-free and within tether
       if (forceCompact && typeof d._packedDx === 'number') {
         const cx = clamp(anchorX + d._packedDx, minX, maxX);
-        if (Math.abs(cx - d.x) <= maxSide && fitsRect(cx, baseY, pillW, pillH)) {
-          pos = { x: cx, y: baseY };
+        const cy = clamp(baseY - (d._packedLift || 0), effLoY, effHiY);
+        if (Math.abs(cx - d.x) <= maxSide && (d.y - cy) <= 150 && fitsRect(cx, cy, pillW, pillH)) {
+          pos = { x: cx, y: cy };
         }
       }
 
@@ -1787,7 +1789,7 @@
         const stepY = Math.max(4, Math.round(pillH * 0.25));
         const maxUpSteps = Math.ceil((cBaseY - cEffLoY) / stepY) + 1;
         // Pack compact tags strictly within <= 168u of d.x (1.105 x CHIP_W) and strictly clear of otter & bricks
-        const stepX = 10;
+        const stepX = 4;
         outer: for (let dx = 0; dx <= maxSide; dx += stepX) {
           const xs = dx === 0 ? [cAnchorX] : [cAnchorX - dx, cAnchorX + dx];
           for (let xi = 0; xi < xs.length; xi++) {
@@ -1823,6 +1825,7 @@
           pos = { x: fx, y: cEffLoY };
         }
         d._packedDx = pos.x - d.x;
+        d._packedLift = Math.max(0, cBaseY - pos.y);
       }
       drawX = pos.x;
       drawY = pos.y;
