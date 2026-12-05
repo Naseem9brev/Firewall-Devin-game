@@ -1232,9 +1232,9 @@
     const otterScale = isPortraitPlayfield ? 2.1 : 1;
     const otterTopY = state.paddle.y - Math.round((otter.state === 'handsUp' ? 148 : 112) * otterScale);
     const otterRect = {
-      x1: state.paddle.x - Math.round(86 * otterScale),
-      y1: state.paddle.y - Math.round(108 * otterScale),
-      x2: state.paddle.x + Math.round(86 * otterScale),
+      x1: state.paddle.x - Math.round(92 * otterScale),
+      y1: state.paddle.y - Math.round(114 * otterScale),
+      x2: state.paddle.x + Math.round(92 * otterScale),
       y2: state.paddle.y + Math.round(24 * otterScale)
     };
     const netMaxY = state.codeReviewNet
@@ -1742,14 +1742,45 @@
           pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.max(fullPillW, 240));
         }
         if (!pos) {
+          const padX = 12;
+          const minX = pillW / 2 + padX;
+          const maxX = PLAYFIELD_W - pillW / 2 - padX;
           const loY = minY + pillH / 2;
           const hiY = Math.max(loY, maxY - pillH / 2);
           const effHiY = Math.min(hiY, Math.max(loY, d.y));
           const effLoY = Math.min(effHiY, Math.max(loY, d.y - 150));
-          pos = {
-            x: clamp(d.x, pillW / 2 + 12, PLAYFIELD_W - pillW / 2 - 12),
-            y: clamp(d.y, effLoY, effHiY)
+          const anchorX = clamp(d.x, minX, maxX);
+          const baseY = clamp(d.y, effLoY, effHiY);
+          const stepY = Math.max(8, Math.round(pillH * 0.25));
+          const maxUpSteps = Math.ceil((baseY - effLoY) / stepY) + 1;
+          const fitsTag = (x, y) => {
+            const r = { x1: x - pillW / 2 - 2, y1: y - pillH / 2 - 2, x2: x + pillW / 2 + 2, y2: y + pillH / 2 + 2 };
+            for (let i = 0; i < chipObstacles.length; i++) {
+              if (rectsOverlap(r, chipObstacles[i])) return false;
+            }
+            return true;
           };
+          // Expand outward strictly within <= 1.15 chip widths sideways (Yoda's tether bar) so forced 5-8 chip stacks pack tightly without overlapping each other or the otter
+          const stepX = 12;
+          const maxReach = Math.round(Math.max(fullPillW, 240) * 1.15);
+          outer: for (let dx = 0; dx <= maxReach; dx += stepX) {
+            const xs = dx === 0 ? [anchorX] : [anchorX - dx, anchorX + dx];
+            for (let xi = 0; xi < xs.length; xi++) {
+              const tx = xs[xi];
+              if (tx < minX || tx > maxX) continue;
+              for (let u = 0; u <= maxUpSteps; u++) {
+                const ty = Math.max(effLoY, baseY - u * stepY);
+                if (fitsTag(tx, ty)) {
+                  pos = { x: tx, y: ty };
+                  break outer;
+                }
+                if (ty <= effLoY) break;
+              }
+            }
+          }
+          if (!pos) {
+            pos = { x: anchorX, y: baseY };
+          }
         }
       }
       drawX = pos.x;
