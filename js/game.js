@@ -1123,7 +1123,8 @@
 
     if (Storage.qualifiesForDailyBoard(finalScore)) {
       formInitials.classList.remove('hidden');
-      inputInitials.value = Storage.getLastInitials();
+      inputInitials.value = '';
+      inputInitials.placeholder = Storage.getLastInitials();
     } else {
       formInitials.classList.add('hidden');
     }
@@ -2561,7 +2562,8 @@
   formInitials.addEventListener('submit', (e) => {
     e.preventDefault();
     if (state.savedInitialsThisGameOver) return;
-    const initials = (inputInitials.value || 'DEV').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'DEV';
+    const fallback = Storage.getLastInitials();
+    const initials = (inputInitials.value || fallback).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || fallback;
     Storage.recordDailyScore(initials, state.score);
     state.savedInitialsThisGameOver = true;
     formInitials.classList.add('hidden');
