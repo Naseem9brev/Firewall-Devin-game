@@ -106,6 +106,7 @@
     bannerText: '',
     bannerTimer: 0,
     bannerVisible: false,
+    gameOverAt: 0,
     shakeTime: 0,
     shakeMag: 0,
     gpuTimer: 0,
@@ -1099,6 +1100,7 @@
 
   function onGameOver() {
     state.mode = 'gameover';
+    state.gameOverAt = performance.now();
     Sound.playGameOver();
     updateStatusPill();
 
@@ -2424,6 +2426,12 @@
       } else if (state.mode === 'paused') {
         togglePause(false);
       } else if (state.mode === 'gameover') {
+        if (e.repeat) return;
+        if (performance.now() - state.gameOverAt < 650) return;
+        if (!formInitials.classList.contains('hidden') && !state.savedInitialsThisGameOver) {
+          try { inputInitials.focus({ preventScroll: true }); } catch (_) {}
+          return;
+        }
         startNewRun();
       }
     } else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
