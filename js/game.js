@@ -13,7 +13,8 @@
   const MAX_LIVES = 5;
   const SPARK_RADIUS = 9;
   const PLAYFIELD_W = 1200;
-  const PLAYFIELD_H = 600;
+  let PLAYFIELD_H = 600;
+  let isPortraitPlayfield = false;
   const CHIP_W = 152;
   const CHIP_H = 30;
   const CHIP_FALL_SPEED = 165;
@@ -252,8 +253,69 @@
     return Math.max(desktopPx, Math.ceil(minCssPx / canvasScale));
   }
 
+  function computePortraitBrickY(rawY) {
+    return Math.round(115 + (rawY - 76) * 1.9);
+  }
+
+  function computePortraitBrickH(rawH) {
+    return Math.round(rawH * 1.85);
+  }
+
+  function applyPlayfieldGeometryToState(prevH, prevPortrait) {
+    const lvl = getCurrentLevelData();
+    const padSpec = (lvl && lvl.paddle) || {};
+    if (isPortraitPlayfield) {
+      state.paddle.y = Math.round(PLAYFIELD_H - 195);
+      state.paddle.baseWidth = Math.round((padSpec.width || 140) * 1.95);
+      state.paddle.height = Math.round((padSpec.height || 16) * 1.85);
+    } else {
+      state.paddle.y = padSpec.y || 512;
+      state.paddle.baseWidth = padSpec.width || 140;
+      state.paddle.height = padSpec.height || 16;
+    }
+    state.paddle.width = Math.round(state.paddle.baseWidth * state.leakScale);
+
+    if (prevPortrait !== isPortraitPlayfield && state.bricks.length > 0) {
+      for (let i = 0; i < state.bricks.length; i++) {
+        const b = state.bricks[i];
+        if (typeof b.rawY === 'number' && typeof b.rawH === 'number') {
+          b.y = isPortraitPlayfield ? computePortraitBrickY(b.rawY) : b.rawY;
+          b.h = isPortraitPlayfield ? computePortraitBrickH(b.rawH) : b.rawH;
+        }
+      }
+      bricksDirty = true;
+    }
+
+    for (let i = 0; i < state.sparks.length; i++) {
+      const s = state.sparks[i];
+      s.r = isPortraitPlayfield ? Math.round(SPARK_RADIUS * 1.85) : SPARK_RADIUS;
+      if (s.attached) {
+        s.y = state.paddle.y - state.paddle.height / 2 - s.r - 3;
+      } else if (prevH > 0 && prevH !== PLAYFIELD_H) {
+        s.y = clamp(s.y * (PLAYFIELD_H / prevH), 44, PLAYFIELD_H - 40);
+      }
+    }
+  }
+
   function resizeCanvasBacking() {
-    canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssW = canvas.clientWidth || PLAYFIELD_W;
+    const cssH = canvas.clientHeight || 600;
+    const wantPortrait = window.innerWidth <= 720 && cssH > cssW * 0.85;
+    // In portrait mode PLAYFIELD_W=1200 is already ~3x wider than CSS width (~368px),
+    // so dpr=1 gives crisp supersampled output while avoiding 10M+ pixel backing stores.
+    canvasDpr = wantPortrait ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    const nextH = wantPortrait ? clamp(Math.round(PLAYFIELD_W * (cssH / cssW)), 1050, 2250) : 600;
+    const prevH = PLAYFIELD_H;
+    const prevPortrait = isPortraitPlayfield;
+    if (nextH !== prevH || wantPortrait !== prevPortrait) {
+      PLAYFIELD_H = nextH;
+      isPortraitPlayfield = wantPortrait;
+      bricksDirty = true;
+      clearSpriteCache();
+      if (levels.length > 0) {
+        applyPlayfieldGeometryToState(prevH, prevPortrait);
+      }
+    }
     const targetW = Math.round(PLAYFIELD_W * canvasDpr);
     const targetH = Math.round(PLAYFIELD_H * canvasDpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -315,12 +377,12 @@
     state.particles = [];
     state.popups = [];
 
-    // Paddle from level spec
+    // Paddle from level spec (adapted for tall portrait playfield on phones)
     const padSpec = lvl.paddle || {};
-    state.paddle.y = padSpec.y || 512;
-    state.paddle.baseWidth = padSpec.width || 140;
+    state.paddle.y = isPortraitPlayfield ? Math.round(PLAYFIELD_H - 195) : (padSpec.y || 512);
+    state.paddle.baseWidth = isPortraitPlayfield ? Math.round((padSpec.width || 140) * 1.95) : (padSpec.width || 140);
     state.paddle.width = state.paddle.baseWidth;
-    state.paddle.height = padSpec.height || 16;
+    state.paddle.height = isPortraitPlayfield ? Math.round((padSpec.height || 16) * 1.85) : (padSpec.height || 16);
     state.paddle.x = PLAYFIELD_W / 2;
     state.paddle.vx = 0;
     state.paddle.colorTop = padSpec.colorTop || '#FFE08A';
@@ -343,9 +405,11 @@
         type: b.type,
         kind: def.kind,
         x: b.x,
-        y: b.y,
+        y: isPortraitPlayfield ? computePortraitBrickY(b.y) : b.y,
         w: b.w,
-        h: b.h,
+        h: isPortraitPlayfield ? computePortraitBrickH(b.h) : b.h,
+        rawY: b.y,
+        rawH: b.h,
         hits: def.hits,
         maxHits: def.hits,
         points: def.points,
@@ -368,15 +432,16 @@
   function resetSparkOnPaddle() {
     const lvl = getCurrentLevelData();
     const baseSpeed = (lvl.spark && lvl.spark.speed) || 500;
-    const speed = baseSpeed * getLoopSpeedScale();
+    const speed = baseSpeed * getLoopSpeedScale() * (isPortraitPlayfield ? Math.min(1.55, Math.sqrt(PLAYFIELD_H / 600)) : 1);
+    const sparkR = isPortraitPlayfield ? Math.round(SPARK_RADIUS * 1.85) : SPARK_RADIUS;
     state.sparks = [
       {
         x: state.paddle.x,
-        y: state.paddle.y - state.paddle.height / 2 - SPARK_RADIUS - 3,
+        y: state.paddle.y - state.paddle.height / 2 - sparkR - 3,
         vx: 0,
         vy: 0,
         speed: speed,
-        r: SPARK_RADIUS,
+        r: sparkR,
         attached: true,
         fireball: false,
         color: (lvl.spark && lvl.spark.color) || '#8EF4FF',
@@ -1121,7 +1186,14 @@
 
     // 1. Backdrop (Luke's approved PNG with plum gradient, grid, vignette baked in)
     if (bgLoaded && bgImage) {
-      ctx.drawImage(bgImage, 0, 0, PLAYFIELD_W, PLAYFIELD_H);
+      if (isPortraitPlayfield && bgImage.width && bgImage.height) {
+        const scale = Math.max(PLAYFIELD_W / bgImage.width, PLAYFIELD_H / bgImage.height);
+        const dw = bgImage.width * scale;
+        const dh = bgImage.height * scale;
+        ctx.drawImage(bgImage, (PLAYFIELD_W - dw) / 2, (PLAYFIELD_H - dh) / 2, dw, dh);
+      } else {
+        ctx.drawImage(bgImage, 0, 0, PLAYFIELD_W, PLAYFIELD_H);
+      }
     } else {
       ctx.fillStyle = '#1E1622';
       ctx.fillRect(0, 0, PLAYFIELD_W, PLAYFIELD_H);
@@ -1154,12 +1226,13 @@
     }
 
     // Compute active otter, milestone, banner, safety-net, and prompt rects up front so nothing overlaps
-    const otterTopY = state.paddle.y - (otter.state === 'handsUp' ? 148 : 112);
+    const otterScale = isPortraitPlayfield ? 2.1 : 1;
+    const otterTopY = state.paddle.y - Math.round((otter.state === 'handsUp' ? 148 : 112) * otterScale);
     const otterRect = {
-      x1: state.paddle.x - 86,
-      y1: state.paddle.y - 108,
-      x2: state.paddle.x + 86,
-      y2: state.paddle.y + 24
+      x1: state.paddle.x - Math.round(86 * otterScale),
+      y1: state.paddle.y - Math.round(108 * otterScale),
+      x2: state.paddle.x + Math.round(86 * otterScale),
+      y2: state.paddle.y + Math.round(24 * otterScale)
     };
     const netMaxY = state.codeReviewNet
       ? PLAYFIELD_H - (mobileLayout ? Math.max(46, Math.ceil(canvasFontPx(10, 9) * 1.55 + 22)) : 38)
@@ -1173,7 +1246,8 @@
       state.paddle.x,
       state.paddle.y - state.paddle.height / 2,
       milestonePx,
-      milestoneMinY
+      milestoneMinY,
+      otterScale
     );
 
     let pbBannerRect = null;
@@ -1219,7 +1293,9 @@
       const promptPx = mobileLayout ? canvasFontPx(20, 10.5) : (isTouchLayout ? 20 : 13);
       const pillW = mobileLayout ? Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(30 * promptPx * 0.66 + promptPx * 1.4))) : (isTouchLayout ? 520 : 380);
       const pillH = mobileLayout ? Math.max(44, Math.ceil(promptPx * 1.55)) : (isTouchLayout ? 42 : 34);
-      const pillY = mobileLayout ? Math.min(PLAYFIELD_H - pillH - 6, 536) : (isTouchLayout ? 544 : 548);
+      const pillY = isPortraitPlayfield
+        ? PLAYFIELD_H - pillH - 36
+        : (mobileLayout ? Math.min(PLAYFIELD_H - pillH - 6, 536) : (isTouchLayout ? 544 : 548));
       launchPromptRect = {
         x1: PLAYFIELD_W / 2 - pillW / 2 - 12,
         y1: pillY - 8,
@@ -1299,7 +1375,7 @@
 
     // 6. Paddle + Devin Otter riding on top
     drawPaddle();
-    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx, milestoneMinY);
+    otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx, milestoneMinY, otterScale);
 
     // 7. Sparks + trails
     for (let i = 0; i < state.sparks.length; i++) {
@@ -1907,7 +1983,7 @@
         ctx.font = `900 ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         pillW = Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(ctx.measureText(promptText).width + promptPx * 1.4)));
         pillH = Math.max(44, Math.ceil(promptPx * 1.55));
-        pillY = Math.min(PLAYFIELD_H - pillH - 6, 536);
+        pillY = isPortraitPlayfield ? (PLAYFIELD_H - pillH - 36) : Math.min(PLAYFIELD_H - pillH - 6, 536);
       }
       const promptSprite = getCachedSprite(`ready|${promptText}|${promptPx}|${pillW}x${pillH}`, pillW + 8, pillH + 8, (octx, w, h) => {
         octx.fillStyle = 'rgba(20, 14, 28, 0.82)';

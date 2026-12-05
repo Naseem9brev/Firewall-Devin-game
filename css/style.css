@@ -870,6 +870,22 @@ kbd {
   user-select: none;
 }
 
+.scroll-cue-bar {
+  display: none;
+  margin-top: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  text-decoration: none;
+  touch-action: pan-y;
+}
+
 /* Responsive Tablet & Phone Portrait */
 @media (max-width: 1080px) {
   .arena-grid {
@@ -961,6 +977,130 @@ kbd {
 
   .sidebar {
     touch-action: pan-y;
+  }
+}
+
+/* Portrait phones: make the playable game canvas the dominant part of the screen;
+   power-ups and leaderboard sit cleanly below the fold for scrolling. */
+@media (max-width: 720px) and (orientation: portrait) {
+  .app-shell {
+    padding: 6px 6px 14px;
+    gap: 6px;
+  }
+
+  .top-header {
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .brand-kicker {
+    display: none;
+  }
+
+  .brand-title {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .icon-btn {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+
+  .status-pill {
+    padding: 4px 7px;
+    font-size: 8.5px;
+    letter-spacing: 0.06em;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .hud-bar {
+    grid-template-columns: 0.95fr 1.15fr 0.72fr 1.25fr 1.05fr;
+    border-radius: 10px;
+  }
+
+  .hud-score,
+  .hud-pb {
+    grid-column: span 1;
+    border-bottom: none;
+    border-right: 1px solid var(--border);
+  }
+
+  .hud-cell {
+    padding: 5px 6px;
+  }
+
+  .hud-label {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+    margin-bottom: 1px;
+  }
+
+  .hud-value {
+    font-size: 14px;
+  }
+
+  .hud-level .hud-value {
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .to-beat {
+    display: none;
+  }
+
+  .pb-track {
+    margin-top: 3px;
+    height: 3px;
+  }
+
+  .lives-hearts {
+    gap: 3px;
+    margin-top: 1px;
+  }
+
+  .heart-svg {
+    width: 14px;
+    height: 13px;
+  }
+
+  .stage-card {
+    padding: 4px;
+    border-radius: 12px;
+  }
+
+  .stage-canvas-wrap {
+    width: 100%;
+    height: calc(100dvh - 134px);
+    min-height: 390px;
+    max-height: 690px;
+    aspect-ratio: auto;
+  }
+
+  .touch-hint-bar {
+    display: none;
+  }
+
+  .scroll-cue-bar {
+    display: block;
+  }
+
+  .sidebar {
+    margin-top: 4px;
   }
 }
 

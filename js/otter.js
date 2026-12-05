@@ -219,23 +219,27 @@
       }
     }
 
-    draw(ctx, cx, paddleTopY, milestoneFontPx, milestoneMinY) {
+    draw(ctx, cx, paddleTopY, milestoneFontPx, milestoneMinY, scale) {
       ctx.save();
-      const baseY = paddleTopY + 6;
+      const s = typeof scale === 'number' && scale > 0 ? scale : 1;
+      const baseY = paddleTopY + Math.round(6 * s);
       const isHandsUp = this.state === 'handsUp';
       const isFlinch = this.state === 'flinch';
 
       // Flinch jitter offset
-      const flinchX = isFlinch ? Math.sin(this.time * 65) * 5 : 0;
+      const flinchX = isFlinch ? Math.sin(this.time * 65) * 5 * s : 0;
 
       // Soft cyan laptop glow behind otter
       const glowPulse = 0.26 + 0.1 * Math.sin(this.time * 16);
-      const screenGlow = ctx.createRadialGradient(cx + 12 + flinchX, baseY - 34, 4, cx + 12 + flinchX, baseY - 34, 42);
+      const glowX = cx + 12 * s + flinchX;
+      const glowY = baseY - 34 * s;
+      const glowR = 42 * s;
+      const screenGlow = ctx.createRadialGradient(glowX, glowY, 4 * s, glowX, glowY, glowR);
       screenGlow.addColorStop(0, `rgba(142, 244, 255, ${isHandsUp ? 0.42 : glowPulse})`);
       screenGlow.addColorStop(1, 'rgba(142, 244, 255, 0)');
       ctx.fillStyle = screenGlow;
       ctx.beginPath();
-      ctx.arc(cx + 12 + flinchX, baseY - 34, 42, 0, Math.PI * 2);
+      ctx.arc(glowX, glowY, glowR, 0, Math.PI * 2);
       ctx.fill();
 
       if (this.atlasReady && this.atlas && this.atlas.animations) {
@@ -250,9 +254,9 @@
             : Math.min(rawIdx, clip.frames.length - 1);
           const f = clip.frames[idx];
           // Dooku README: art occupies ~85% of tile height; 118px tile gives ~100px otter seated cleanly on paddle
-          const tileSize = 118;
+          const tileSize = Math.round(118 * s);
           const drawX = cx + flinchX - tileSize / 2;
-          const drawY = baseY - tileSize + 10;
+          const drawY = baseY - tileSize + Math.round(10 * s);
 
           ctx.save();
           if (isFlinch) {
@@ -265,38 +269,39 @@
         }
       } else if (this.refLoaded) {
         // Fallback while atlas loads
-        const drawH = 80;
+        const drawH = Math.round(80 * s);
         const drawW = (this.refImage.naturalWidth / this.refImage.naturalHeight) * drawH;
         ctx.drawImage(this.refImage, cx + flinchX - drawW / 2, baseY - drawH, drawW, drawH);
       }
 
       // Worried sweat drop when spark threatens bottom
       if (this.worried && !isHandsUp && !isFlinch) {
-        const dropY = baseY - 76 + ((this.time * 18) % 8);
+        const dropY = baseY - 76 * s + ((this.time * 18) % 8) * s;
         ctx.fillStyle = '#8EF4FF';
         ctx.beginPath();
-        ctx.moveTo(cx - 32, dropY - 5);
-        ctx.quadraticCurveTo(cx - 27, dropY + 2, cx - 32, dropY + 4);
-        ctx.quadraticCurveTo(cx - 37, dropY + 2, cx - 32, dropY - 5);
+        ctx.moveTo(cx - 32 * s, dropY - 5 * s);
+        ctx.quadraticCurveTo(cx - 27 * s, dropY + 2 * s, cx - 32 * s, dropY + 4 * s);
+        ctx.quadraticCurveTo(cx - 37 * s, dropY + 2 * s, cx - 32 * s, dropY - 5 * s);
         ctx.fill();
       }
 
       // Flinch pink ring
       if (isFlinch) {
         ctx.strokeStyle = 'rgba(255, 122, 147, 0.85)';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3 * s;
         ctx.beginPath();
-        ctx.arc(cx + flinchX, baseY - 46, 44, 0, Math.PI * 2);
+        ctx.arc(cx + flinchX, baseY - 46 * s, 44 * s, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      this._drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY);
+      this._drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY, s);
       ctx.restore();
     }
 
-    getMilestoneRect(cx, paddleTopY, milestoneFontPx, milestoneMinY) {
+    getMilestoneRect(cx, paddleTopY, milestoneFontPx, milestoneMinY, scale) {
       if (this.state !== 'handsUp') return null;
-      const baseY = paddleTopY + 6;
+      const s = typeof scale === 'number' && scale > 0 ? scale : 1;
+      const baseY = paddleTopY + Math.round(6 * s);
       const cheerDur =
         this.atlas && this.atlas.animations && this.atlas.animations.Celebrate
           ? this.atlas.animations.Celebrate.duration
@@ -304,17 +309,17 @@
       const progress = Math.min(1, this.clipElapsed / cheerDur);
       const fontPx = milestoneFontPx || 18;
       const sprite = this._getMilestoneSprite(this.handsUpLabel, fontPx);
-      let floatY = baseY - (fontPx > 18 ? 112 + Math.round((fontPx - 18) * 0.35) : 108) - progress * 22;
+      let floatY = baseY - Math.round((fontPx > 18 ? 112 + Math.round((fontPx - 18) * 0.35) : 108) * s) - progress * 22 * s;
       let drawX = cx;
       const minCenterY = (typeof milestoneMinY === 'number' ? milestoneMinY : 16) + sprite.h / 2;
       if (floatY < minCenterY) {
-        const otterHeadY = baseY - 100;
+        const otterHeadY = baseY - Math.round(100 * s);
         if (minCenterY + sprite.h / 2 <= otterHeadY) {
           floatY = minCenterY;
         } else {
           // Lowest bricks are right above the otter (e.g., Level 3): place beside the otter, clear of both bricks and otter
-          floatY = Math.max(minCenterY, baseY - 62);
-          const sideOffset = 88 + sprite.w / 2;
+          floatY = Math.max(minCenterY, baseY - Math.round(62 * s));
+          const sideOffset = Math.round(88 * s) + sprite.w / 2;
           drawX = cx >= 600 ? cx - sideOffset : cx + sideOffset;
         }
       }
@@ -367,14 +372,15 @@
       return entry;
     }
 
-    _drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY) {
+    _drawOverlayEffects(ctx, cx, baseY, milestoneFontPx, milestoneMinY, scale) {
+      const s = typeof scale === 'number' && scale > 0 ? scale : 1;
       for (let i = 0; i < this.keySparks.length; i++) {
         const p = this.keySparks[i];
         const a = Math.max(0, p.life / p.maxLife);
         ctx.globalAlpha = a * 0.72;
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(cx + p.x, baseY + p.y, 2, 0, Math.PI * 2);
+        ctx.arc(cx + p.x * s, baseY + p.y * s, 2 * s, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -384,7 +390,7 @@
         ctx.globalAlpha = a;
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.arc(cx + p.x, baseY + p.y, p.size * a, 0, Math.PI * 2);
+        ctx.arc(cx + p.x * s, baseY + p.y * s, p.size * a * s, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -395,7 +401,7 @@
             : 1.75;
         const progress = Math.min(1, this.clipElapsed / cheerDur);
         const alpha = progress < 0.12 ? progress / 0.12 : progress > 0.82 ? (1 - progress) / 0.18 : 1;
-        const rect = this.getMilestoneRect(cx, baseY - 6, milestoneFontPx, milestoneMinY);
+        const rect = this.getMilestoneRect(cx, baseY - Math.round(6 * s), milestoneFontPx, milestoneMinY, s);
         if (rect) {
           ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
           ctx.drawImage(rect.sprite.canvas, rect.x - rect.w / 2, rect.y - rect.h / 2, rect.w, rect.h);
