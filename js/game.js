@@ -881,7 +881,10 @@
         continue;
       }
 
-      if (d.y - d.h / 2 > PLAYFIELD_H + 20) {
+      const maxDropY = isPortraitPlayfield
+        ? Math.min(PLAYFIELD_H + 20, pad.y + pad.height / 2 + 24)
+        : (PLAYFIELD_H + 20);
+      if (d.y - d.h / 2 > maxDropY) {
         state.drops.splice(i, 1);
       }
     }
@@ -1304,33 +1307,6 @@
       };
     }
 
-    const chipObstacles = mobileLayout ? [otterRect] : null;
-    if (chipObstacles) {
-      if (milestoneRect) chipObstacles.push(milestoneRect);
-      if (pbBannerRect) chipObstacles.push(pbBannerRect);
-      if (launchPromptRect) chipObstacles.push(launchPromptRect);
-    }
-    const chipMaxY = Math.min(netMaxY, state.paddle.y - state.paddle.height / 2);
-    const placedChips = mobileLayout ? [] : null;
-    if (state.mode !== 'level_clear') {
-      const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
-      // Place lowest (closest-to-paddle) chips first so crowding stacks higher/older chips upward
-      const dropOrder = state.drops.slice().sort((a, b) => b.y - a.y);
-      for (let i = 0; i < dropOrder.length; i++) {
-        const chipRect = drawDropChip(
-          dropOrder[i],
-          chipObstacles,
-          openMinY,
-          chipMaxY,
-          chipAlpha,
-          launchPromptRect
-        );
-        if (chipRect && placedChips) {
-          placedChips.push(chipRect);
-        }
-      }
-    }
-
     // 5b. Refactor sweep beam + Code Review safety net
     if (state.refactorFlash) {
       const rf = state.refactorFlash;
@@ -1377,9 +1353,39 @@
     drawPaddle();
     otter.draw(ctx, state.paddle.x, state.paddle.y - state.paddle.height / 2, milestonePx, milestoneMinY, otterScale);
 
-    // 7. Sparks + trails
+    // 7. Sparks + trails (drawn before drop chips so sparks never cover chip labels)
     for (let i = 0; i < state.sparks.length; i++) {
       drawSpark(state.sparks[i]);
+    }
+
+    // 7b. Falling power-up / hazard chips (strictly clear of bricks, otter, and each other)
+    const chipObstacles = mobileLayout ? [otterRect] : null;
+    if (chipObstacles) {
+      if (milestoneRect) chipObstacles.push(milestoneRect);
+      if (pbBannerRect) chipObstacles.push(pbBannerRect);
+      if (launchPromptRect) chipObstacles.push(launchPromptRect);
+    }
+    const chipMaxY = Math.min(netMaxY, state.paddle.y - state.paddle.height / 2);
+    const placedChips = mobileLayout ? [] : null;
+    if (state.mode !== 'level_clear') {
+      const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
+      const forceCompact = mobileLayout && state.drops.length >= 5;
+      // Place lowest (closest-to-paddle) chips first so crowding stacks higher/older chips upward
+      const dropOrder = state.drops.slice().sort((a, b) => b.y - a.y);
+      for (let i = 0; i < dropOrder.length; i++) {
+        const chipRect = drawDropChip(
+          dropOrder[i],
+          chipObstacles,
+          openMinY,
+          chipMaxY,
+          chipAlpha,
+          launchPromptRect,
+          forceCompact
+        );
+        if (chipRect && placedChips) {
+          placedChips.push(chipRect);
+        }
+      }
     }
 
     // 8. Particles
@@ -1695,7 +1701,7 @@
     // Keep each label strictly inside [effectiveLoY, effectiveHiY] (<= 150u above chip, never below chip or paddle top, never over bricks) and <= 1 chip width sideways
     const stepY = Math.max(8, Math.round(h * 0.2));
     const sideSpan = typeof maxSideways === 'number' ? maxSideways : w;
-    const dxFracs = [0, -0.35, 0.35, -0.68, 0.68, -0.98, 0.98];
+    const dxFracs = [0, -0.22, 0.22, -0.45, 0.45, -0.68, 0.68, -0.9, 0.9, -0.98, 0.98];
     const maxUpSteps = Math.ceil((baseY - effectiveLoY) / stepY) + 1;
 
     for (let k = 0; k < dxFracs.length; k++) {
@@ -1710,11 +1716,11 @@
     return null;
   }
 
-  function drawDropChip(d, chipObstacles, openMinY, maxChipY, alpha, hideBehindRect) {
+  function drawDropChip(d, chipObstacles, openMinY, maxChipY, alpha, hideBehindRect, forceCompact) {
     const isMobile = canvasScale < 0.65;
     const chipPx = canvasFontPx(10, 9);
-    let sprite = getDropChipSprite(d, chipPx, isMobile, false);
-    const fullPillW = sprite.pillW;
+    let sprite = getDropChipSprite(d, chipPx, isMobile, Boolean(forceCompact));
+    const fullPillW = forceCompact ? getDropChipSprite(d, chipPx, isMobile, false).pillW : sprite.pillW;
     let pillW = sprite.pillW;
     let pillH = sprite.pillH;
 
@@ -1724,13 +1730,17 @@
     if (chipObstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
       const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
-      let pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, fullPillW);
+      let pos = forceCompact
+        ? resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.max(fullPillW, 240))
+        : resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, fullPillW);
       if (!pos) {
         // Open band is full for the full label: show the compact short tag (AP, CR, RF, CH, HF, PA, GPU, ML) on the chip itself (never below chip or paddle top, never over bricks)
-        sprite = getDropChipSprite(d, chipPx, isMobile, true);
-        pillW = sprite.pillW;
-        pillH = sprite.pillH;
-        pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.max(fullPillW, 240));
+        if (!forceCompact) {
+          sprite = getDropChipSprite(d, chipPx, isMobile, true);
+          pillW = sprite.pillW;
+          pillH = sprite.pillH;
+          pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.max(fullPillW, 240));
+        }
         if (!pos) {
           const loY = minY + pillH / 2;
           const hiY = Math.max(loY, maxY - pillH / 2);
