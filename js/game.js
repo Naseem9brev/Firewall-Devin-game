@@ -1233,9 +1233,9 @@
     const otterScale = isPortraitPlayfield ? 2.1 : 1;
     const otterTopY = state.paddle.y - Math.round((otter.state === 'handsUp' ? 148 : 112) * otterScale);
     const otterRect = {
-      x1: state.paddle.x - Math.round((isPortraitPlayfield ? 64 : 52) * otterScale),
+      x1: state.paddle.x - Math.round(52 * otterScale),
       y1: state.paddle.y - Math.round(108 * otterScale),
-      x2: state.paddle.x + Math.round((isPortraitPlayfield ? 64 : 52) * otterScale),
+      x2: state.paddle.x + Math.round(52 * otterScale),
       y2: state.paddle.y + Math.round(24 * otterScale)
     };
     const netMaxY = state.codeReviewNet
@@ -1374,7 +1374,7 @@
       const chipAlpha = state.mode === 'ready' ? 0.18 : 1;
       const forceCompact = mobileLayout && state.drops.length >= 5;
       // Place lowest (closest-to-paddle) chips first; when 5+ chips crowd on phone, place shortest-tether chips first so tight-tether tags like GPU get the closest slots
-      const dropOrder = state.drops.slice().sort((a, b) => {
+      const dropOrder = state.drops.length <= 1 ? state.drops : state.drops.slice().sort((a, b) => {
         if (forceCompact && Math.abs(b.y - a.y) < 36) {
           return a.label.length - b.label.length;
         }
@@ -1698,9 +1698,13 @@
     const baseY = clamp(cy, effectiveLoY, effectiveHiY);
 
     const fits = (x, y) => {
-      const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
+      const rx1 = x - w / 2 - 2;
+      const ry1 = y - h / 2 - 2;
+      const rx2 = x + w / 2 + 2;
+      const ry2 = y + h / 2 + 2;
       for (let i = 0; i < obstacles.length; i++) {
-        if (rectsOverlap(r, obstacles[i])) return false;
+        const o = obstacles[i];
+        if (rx1 < o.x2 && rx2 > o.x1 && ry1 < o.y2 && ry2 > o.y1) return false;
       }
       return true;
     };
@@ -1751,9 +1755,13 @@
       const baseY = clamp(d.y, effLoY, effHiY);
 
       const fitsRect = (x, y, w, h) => {
-        const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
+        const rx1 = x - w / 2 - 2;
+        const ry1 = y - h / 2 - 2;
+        const rx2 = x + w / 2 + 2;
+        const ry2 = y + h / 2 + 2;
         for (let i = 0; i < chipObstacles.length; i++) {
-          if (rectsOverlap(r, chipObstacles[i])) return false;
+          const o = chipObstacles[i];
+          if (rx1 < o.x2 && rx2 > o.x1 && ry1 < o.y2 && ry2 > o.y1) return false;
         }
         return true;
       };
@@ -1788,7 +1796,7 @@
         const cBaseY = clamp(d.y, cEffLoY, cEffHiY);
         const stepY = Math.max(4, Math.round(pillH * 0.25));
         const maxUpSteps = Math.ceil((cBaseY - cEffLoY) / stepY) + 1;
-        // Pack compact tags strictly within <= 168u of d.x (1.105 x CHIP_W) and strictly clear of otter & bricks
+        // Pack compact tags strictly within <= 168u of d.x (1.105 x CHIP_W) and strictly clear of otter & bricks, never below d.y
         const stepX = 4;
         outer: for (let dx = 0; dx <= maxSide; dx += stepX) {
           const xs = dx === 0 ? [cAnchorX] : [cAnchorX - dx, cAnchorX + dx];
@@ -1805,24 +1813,28 @@
             }
           }
         }
+        // No-free-spot fallback: stay strictly inside [cEffLoY, cEffHiY] (never below chip/paddle, never over bricks, lift <= 150)
+        // and strictly clear of otter & other tags, widening horizontally only as far as needed so tags never stack.
         if (!pos) {
-          // Never drop the fallback tag onto the otter's head: pick the nearest non-otter x strictly within <= maxSide
-          const oRect = chipObstacles[0];
-          let fx = cAnchorX;
-          if (oRect) {
-            const tryLeft = oRect.x1 - pillW / 2 - 4;
-            const tryRight = oRect.x2 + pillW / 2 + 4;
-            const leftOk = tryLeft >= cMinX && Math.abs(tryLeft - d.x) <= maxSide;
-            const rightOk = tryRight <= cMaxX && Math.abs(tryRight - d.x) <= maxSide;
-            if (leftOk && rightOk) {
-              fx = Math.abs(tryLeft - d.x) <= Math.abs(tryRight - d.x) ? tryLeft : tryRight;
-            } else if (rightOk) {
-              fx = tryRight;
-            } else if (leftOk) {
-              fx = tryLeft;
+          const maxWide = Math.max(PLAYFIELD_W - cAnchorX, cAnchorX);
+          outerWide: for (let dx = maxSide + stepX; dx <= maxWide; dx += stepX) {
+            const xs = [cAnchorX - dx, cAnchorX + dx];
+            for (let xi = 0; xi < xs.length; xi++) {
+              const tx = xs[xi];
+              if (tx < cMinX || tx > cMaxX) continue;
+              for (let u = 0; u <= maxUpSteps; u++) {
+                const ty = Math.max(cEffLoY, cBaseY - u * stepY);
+                if (fitsRect(tx, ty, pillW, pillH)) {
+                  pos = { x: tx, y: ty };
+                  break outerWide;
+                }
+                if (ty <= cEffLoY) break;
+              }
             }
           }
-          pos = { x: fx, y: cEffLoY };
+        }
+        if (!pos) {
+          pos = { x: cAnchorX, y: cEffLoY };
         }
         d._packedDx = pos.x - d.x;
         d._packedLift = Math.max(0, cBaseY - pos.y);
@@ -1846,6 +1858,8 @@
 
     d._drawX = drawX;
     d._drawY = drawY;
+    d._drawW = pillW;
+    d._drawH = pillH;
     ctx.save();
     if (drawAlpha < 1) {
       ctx.globalAlpha = drawAlpha;
@@ -2673,6 +2687,8 @@
         y: Math.round(d.y),
         drawX: Math.round(typeof d._drawX === 'number' ? d._drawX : d.x),
         drawY: Math.round(typeof d._drawY === 'number' ? d._drawY : d.y),
+        w: Math.round(d._drawW || d.w),
+        h: Math.round(d._drawH || d.h),
         dx: Math.round(Math.abs((typeof d._drawX === 'number' ? d._drawX : d.x) - d.x)),
         lift: Math.round(d.y - (typeof d._drawY === 'number' ? d._drawY : d.y))
       }));
