@@ -105,6 +105,7 @@
     levelClearBonusText: '',
     bannerText: '',
     bannerTimer: 0,
+    bannerVisible: false,
     shakeTime: 0,
     shakeMag: 0,
     gpuTimer: 0,
@@ -744,7 +745,7 @@
       state.shakeTime = Math.max(0, state.shakeTime - dt);
       if (state.shakeTime === 0) state.shakeMag = 0;
     }
-    if (state.bannerTimer > 0) {
+    if (state.bannerTimer > 0 && state.bannerVisible) {
       state.bannerTimer = Math.max(0, state.bannerTimer - dt);
     }
     if (state.refactorFlash) {
@@ -1222,8 +1223,8 @@
     let openMinY = 58;
     if (mobileLayout) {
       openMinY = Math.max(58, Math.round(canvasFontPx(11, 9) * 1.5 + 14));
-      if (state.bricks.length > 0 && brickFloorY + 14 > openMinY) {
-        openMinY = brickFloorY + 14;
+      if (state.bricks.length > 0 && brickFloorY + 8 > openMinY) {
+        openMinY = brickFloorY + 8;
       }
       openMinY = Math.min(PLAYFIELD_H - 120, openMinY);
     }
@@ -1233,7 +1234,7 @@
     const otterTopY = state.paddle.y - Math.round((otter.state === 'handsUp' ? 148 : 112) * otterScale);
     const otterRect = {
       x1: state.paddle.x - Math.round((isPortraitPlayfield ? 64 : 52) * otterScale),
-      y1: state.paddle.y - Math.round(104 * otterScale),
+      y1: state.paddle.y - Math.round(108 * otterScale),
       x2: state.paddle.x + Math.round((isPortraitPlayfield ? 64 : 52) * otterScale),
       y2: state.paddle.y + Math.round(24 * otterScale)
     };
@@ -1289,6 +1290,8 @@
         };
       }
     }
+
+    state.bannerVisible = Boolean(pbBannerRect);
 
     let launchPromptRect = null;
     if (state.mode === 'ready') {
@@ -1646,8 +1649,8 @@
     let pillH = d.h;
     if (compact) {
       const textW = ctx.measureText(label).width;
-      pillW = Math.max(Math.ceil(textW + chipPx * 0.45), Math.ceil(chipPx * 1.55));
-      pillH = Math.max(22, Math.ceil(chipPx * 1.15));
+      pillW = Math.max(Math.ceil(textW + chipPx * 0.34), Math.ceil(chipPx * 1.45));
+      pillH = Math.max(22, Math.ceil(chipPx * 1.04));
     } else if (isMobile) {
       const textW = ctx.measureText(label).width;
       pillW = Math.min(PLAYFIELD_W - 32, Math.max(d.w, Math.ceil(textW + chipPx * 0.85)));
@@ -1725,7 +1728,6 @@
     const isMobile = canvasScale < 0.65;
     const chipPx = canvasFontPx(10, 9);
     let sprite = getDropChipSprite(d, chipPx, isMobile, Boolean(forceCompact));
-    const fullPillW = forceCompact ? getDropChipSprite(d, chipPx, isMobile, false).pillW : sprite.pillW;
     let pillW = sprite.pillW;
     let pillH = sprite.pillH;
 
@@ -1735,54 +1737,92 @@
     if (chipObstacles) {
       const minY = typeof openMinY === 'number' ? openMinY : 58;
       const maxY = typeof maxChipY === 'number' ? maxChipY : (PLAYFIELD_H - 18);
-      const maxSide = Math.round(fullPillW * 1.12);
-      let pos = forceCompact
-        ? null
-        : resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, fullPillW);
+      // Strict per-chip tether cap: <= 168 units (~1.105 x CHIP_W=152, strictly under Vader's 170u / Yoda's 1.24 bar)
+      const maxSide = Math.round(CHIP_W * 1.105);
+      const padX = 12;
+      const minX = pillW / 2 + padX;
+      const maxX = PLAYFIELD_W - pillW / 2 - padX;
+      const loY = minY + pillH / 2;
+      const hiY = Math.max(loY, maxY - pillH / 2);
+      const effHiY = Math.min(hiY, Math.max(loY, d.y));
+      const effLoY = Math.min(effHiY, Math.max(loY, d.y - 150));
+      const anchorX = clamp(d.x, minX, maxX);
+      const baseY = clamp(d.y, effLoY, effHiY);
+
+      const fitsRect = (x, y, w, h) => {
+        const r = { x1: x - w / 2 - 2, y1: y - h / 2 - 2, x2: x + w / 2 + 2, y2: y + h / 2 + 2 };
+        for (let i = 0; i < chipObstacles.length; i++) {
+          if (rectsOverlap(r, chipObstacles[i])) return false;
+        }
+        return true;
+      };
+
+      let pos = null;
+      // Fast path (once-per-spawn / cached packing): reuse the drop's previous horizontal offset if still obstacle-free and within tether
+      if (forceCompact && typeof d._packedDx === 'number') {
+        const cx = clamp(anchorX + d._packedDx, minX, maxX);
+        if (Math.abs(cx - d.x) <= maxSide && fitsRect(cx, baseY, pillW, pillH)) {
+          pos = { x: cx, y: baseY };
+        }
+      }
+
+      if (!pos && !forceCompact) {
+        pos = resolveDropChipRect(d.x, d.y, pillW, pillH, chipObstacles, minY, maxY, 150, Math.min(pillW, maxSide));
+      }
+
       if (!pos) {
-        // Open band is full for the full label: pack the compact short tag (AP, CR, RF, CH, HF, PA, GPU, ML) tightly with stepX=6 strictly within <= 1.12 of THIS chip's fullPillW
         if (!forceCompact) {
           sprite = getDropChipSprite(d, chipPx, isMobile, true);
           pillW = sprite.pillW;
           pillH = sprite.pillH;
         }
-        const padX = 12;
-        const minX = pillW / 2 + padX;
-        const maxX = PLAYFIELD_W - pillW / 2 - padX;
-        const loY = minY + pillH / 2;
-        const hiY = Math.max(loY, maxY - pillH / 2);
-        const effHiY = Math.min(hiY, Math.max(loY, d.y));
-        const effLoY = Math.min(effHiY, Math.max(loY, d.y - 150));
-        const anchorX = clamp(d.x, minX, maxX);
-        const baseY = clamp(d.y, effLoY, effHiY);
-        const stepY = Math.max(4, Math.round(pillH * 0.2));
-        const maxUpSteps = Math.ceil((baseY - effLoY) / stepY) + 1;
-        const fitsTag = (x, y) => {
-          const r = { x1: x - pillW / 2 - 2, y1: y - pillH / 2 - 2, x2: x + pillW / 2 + 2, y2: y + pillH / 2 + 2 };
-          for (let i = 0; i < chipObstacles.length; i++) {
-            if (rectsOverlap(r, chipObstacles[i])) return false;
-          }
-          return true;
-        };
-        const stepX = 6;
+        const cMinX = pillW / 2 + padX;
+        const cMaxX = PLAYFIELD_W - pillW / 2 - padX;
+        const cLoY = minY + pillH / 2;
+        const cHiY = Math.max(cLoY, maxY - pillH / 2);
+        const cEffHiY = Math.min(cHiY, Math.max(cLoY, d.y));
+        const cEffLoY = Math.min(cEffHiY, Math.max(cLoY, d.y - 150));
+        const cAnchorX = clamp(d.x, cMinX, cMaxX);
+        const cBaseY = clamp(d.y, cEffLoY, cEffHiY);
+        const stepY = Math.max(4, Math.round(pillH * 0.25));
+        const maxUpSteps = Math.ceil((cBaseY - cEffLoY) / stepY) + 1;
+        // Pack compact tags strictly within <= 168u of d.x (1.105 x CHIP_W) and strictly clear of otter & bricks
+        const stepX = 10;
         outer: for (let dx = 0; dx <= maxSide; dx += stepX) {
-          const xs = dx === 0 ? [anchorX] : [anchorX - dx, anchorX + dx];
+          const xs = dx === 0 ? [cAnchorX] : [cAnchorX - dx, cAnchorX + dx];
           for (let xi = 0; xi < xs.length; xi++) {
             const tx = xs[xi];
-            if (tx < minX || tx > maxX) continue;
+            if (tx < cMinX || tx > cMaxX || Math.abs(tx - d.x) > maxSide) continue;
             for (let u = 0; u <= maxUpSteps; u++) {
-              const ty = Math.max(effLoY, baseY - u * stepY);
-              if (fitsTag(tx, ty)) {
+              const ty = Math.max(cEffLoY, cBaseY - u * stepY);
+              if (fitsRect(tx, ty, pillW, pillH)) {
                 pos = { x: tx, y: ty };
                 break outer;
               }
-              if (ty <= effLoY) break;
+              if (ty <= cEffLoY) break;
             }
           }
         }
         if (!pos) {
-          pos = { x: anchorX, y: baseY };
+          // Never drop the fallback tag onto the otter's head: pick the nearest non-otter x strictly within <= maxSide
+          const oRect = chipObstacles[0];
+          let fx = cAnchorX;
+          if (oRect) {
+            const tryLeft = oRect.x1 - pillW / 2 - 4;
+            const tryRight = oRect.x2 + pillW / 2 + 4;
+            const leftOk = tryLeft >= cMinX && Math.abs(tryLeft - d.x) <= maxSide;
+            const rightOk = tryRight <= cMaxX && Math.abs(tryRight - d.x) <= maxSide;
+            if (leftOk && rightOk) {
+              fx = Math.abs(tryLeft - d.x) <= Math.abs(tryRight - d.x) ? tryLeft : tryRight;
+            } else if (rightOk) {
+              fx = tryRight;
+            } else if (leftOk) {
+              fx = tryLeft;
+            }
+          }
+          pos = { x: fx, y: cEffLoY };
         }
+        d._packedDx = pos.x - d.x;
       }
       drawX = pos.x;
       drawY = pos.y;
@@ -1801,6 +1841,8 @@
       chipObstacles.push(chipRect);
     }
 
+    d._drawX = drawX;
+    d._drawY = drawY;
     ctx.save();
     if (drawAlpha < 1) {
       ctx.globalAlpha = drawAlpha;
@@ -2620,6 +2662,17 @@
       state.loopCount = Math.floor(index / levels.length);
       loadLevel(index % levels.length);
       return true;
+    },
+    getDropLayouts() {
+      return state.drops.map((d) => ({
+        id: d.id,
+        x: Math.round(d.x),
+        y: Math.round(d.y),
+        drawX: Math.round(typeof d._drawX === 'number' ? d._drawX : d.x),
+        drawY: Math.round(typeof d._drawY === 'number' ? d._drawY : d.y),
+        dx: Math.round(Math.abs((typeof d._drawX === 'number' ? d._drawX : d.x) - d.x)),
+        lift: Math.round(d.y - (typeof d._drawY === 'number' ? d._drawY : d.y))
+      }));
     },
     triggerHandsUp(label) {
       otter.triggerHandsUp(label || '+10K!');
