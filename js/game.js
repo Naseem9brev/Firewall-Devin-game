@@ -39,6 +39,8 @@
   const elLives = document.getElementById('hud-lives');
   const elStatusPill = document.getElementById('status-pill');
   const elStatusText = document.getElementById('status-text');
+  const btnLaunch = document.getElementById('btn-launch');
+  const elLaunchBtnText = document.getElementById('launch-btn-text');
   const elLeaderboard = document.getElementById('leaderboard-list');
 
   const elPuParallel = document.getElementById('pu-parallel');
@@ -1299,12 +1301,12 @@
     let launchPromptRect = null;
     if (state.mode === 'ready') {
       const isTouchLayout = window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-      const promptPx = mobileLayout ? canvasFontPx(20, 10.5) : (isTouchLayout ? 20 : 13);
-      const pillW = mobileLayout ? Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(30 * promptPx * 0.66 + promptPx * 1.4))) : (isTouchLayout ? 520 : 380);
-      const pillH = mobileLayout ? Math.max(44, Math.ceil(promptPx * 1.55)) : (isTouchLayout ? 42 : 34);
+      const promptPx = mobileLayout ? canvasFontPx(20, 10.5) : 20;
+      const pillW = mobileLayout ? Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(30 * promptPx * 0.66 + promptPx * 1.4))) : (isTouchLayout ? 520 : 480);
+      const pillH = mobileLayout ? Math.max(44, Math.ceil(promptPx * 1.55)) : (isTouchLayout ? 42 : 40);
       const pillY = isPortraitPlayfield
         ? PLAYFIELD_H - pillH - 36
-        : (mobileLayout ? Math.min(PLAYFIELD_H - pillH - 6, 536) : (isTouchLayout ? 544 : 548));
+        : (mobileLayout ? Math.min(PLAYFIELD_H - pillH - 6, 536) : 544);
       launchPromptRect = {
         x1: PLAYFIELD_W / 2 - pillW / 2 - 12,
         y1: pillY - 8,
@@ -2078,11 +2080,11 @@
         : 'PRESS SPACE OR CLICK TO LAUNCH';
       const promptPx = isMobile
         ? canvasFontPx(20, 10.5)
-        : (isTouchLayout ? 20 : 13);
+        : 20;
 
-      let pillW = isTouchLayout ? 520 : 380;
-      let pillH = isTouchLayout ? 42 : 34;
-      let pillY = isTouchLayout ? 544 : 548;
+      let pillW = isTouchLayout ? 520 : 480;
+      let pillH = isTouchLayout ? 42 : 40;
+      let pillY = 544;
       if (isMobile) {
         ctx.font = `900 ${promptPx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         pillW = Math.min(PLAYFIELD_W - 28, Math.max(520, Math.ceil(ctx.measureText(promptText).width + promptPx * 1.4)));
@@ -2214,12 +2216,31 @@
     elLives.setAttribute('aria-label', `${state.lives} lives remaining`);
   }
 
+  function isTouchDevice() {
+    return window.innerWidth <= 720 || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  }
+
   function updateStatusPill() {
-    elStatusPill.className = 'status-pill';
+    const isReady = state.mode === 'ready';
+    if (btnLaunch) {
+      if (isReady) {
+        btnLaunch.classList.remove('hidden');
+        if (elLaunchBtnText) {
+          elLaunchBtnText.textContent = isTouchDevice() ? 'TAP TO LAUNCH' : 'LAUNCH (SPACE)';
+        }
+      } else {
+        if (document.activeElement === btnLaunch) {
+          btnLaunch.blur();
+        }
+        btnLaunch.classList.add('hidden');
+      }
+    }
+
+    elStatusPill.className = isReady ? 'status-pill hidden' : 'status-pill';
     if (state.mode === 'playing') {
       elStatusText.textContent = 'GAME IN PROGRESS';
     } else if (state.mode === 'ready') {
-      elStatusText.textContent = 'READY TO LAUNCH';
+      elStatusText.textContent = isTouchDevice() ? 'TAP TO LAUNCH' : 'LAUNCH (SPACE)';
     } else if (state.mode === 'paused') {
       elStatusPill.classList.add('status-paused');
       elStatusText.textContent = 'PAUSED';
@@ -2528,9 +2549,21 @@
     }
   });
 
-  window.addEventListener('resize', resizeCanvasBacking);
+  window.addEventListener('resize', () => {
+    resizeCanvasBacking();
+    updateStatusPill();
+  });
 
   // Header & Overlay Buttons
+  if (btnLaunch) {
+    btnLaunch.addEventListener('click', () => {
+      if (state.mode !== 'ready') return;
+      Sound.unlock();
+      launchAttachedSparks();
+      btnLaunch.blur();
+    });
+  }
+
   btnMute.addEventListener('click', (e) => {
     Sound.unlock();
     Sound.toggleMute();

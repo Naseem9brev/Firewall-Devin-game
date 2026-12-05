@@ -145,6 +145,31 @@ html, body {
   color: var(--text-muted);
 }
 
+.launch-pill-btn {
+  font-family: inherit;
+  cursor: pointer;
+  color: var(--text-main);
+  border-color: rgba(142, 244, 255, 0.55);
+  background: rgba(29, 24, 46, 0.92);
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.launch-pill-btn:hover {
+  background: var(--bg-card-hi);
+  border-color: rgba(142, 244, 255, 0.85);
+}
+
+.launch-pill-btn:focus-visible {
+  outline: 2px solid #8EF4FF;
+  outline-offset: 2px;
+  border-color: #8EF4FF;
+  box-shadow: 0 0 12px rgba(142, 244, 255, 0.45);
+}
+
+.status-pill.hidden {
+  display: none;
+}
+
 .status-dot {
   width: 7px;
   height: 7px;
